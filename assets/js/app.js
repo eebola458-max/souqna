@@ -659,7 +659,7 @@ function pageLogin(next) {
         toast(`حسابك موقوف: ${pr.ban_reason || "مخالفة السياسة"} — ${until ? "باقي " + left : "حظر دائم"}`, "err");
         return;
       }
-      if (!next && state.profile && state.profile.is_admin) { location.href = "/admin"; return; }
+      if (!next && state.profile?.is_admin) { location.hash = "#/"; return; }
       location.hash = next ? (next === "post" ? "#/post" : "#/" + next) : "#/my";
     } finally { btn.disabled = false; }
   };

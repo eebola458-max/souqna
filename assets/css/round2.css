@@ -206,3 +206,8 @@
   #btable td,#mtable td,#ttable td{padding:3px 0;border:0;min-width:0;overflow-wrap:anywhere;white-space:normal}
   #btable td:first-child,#mtable td:first-child,#ttable td:first-child{flex-basis:100%}
 }
+
+.admin-market-link{background:#fff0c9;color:#17362d;border:1px solid #f4c970;font-size:12px;white-space:nowrap;min-height:36px}
+.admin-market-link:hover{background:#ffdf8c;color:#17362d}
+.admin-mobile-bar .admin-market-link{margin-inline-start:auto}
+@media(max-width:380px){.admin-mobile-bar .admin-market-link{font-size:11px;padding-inline:8px}}
