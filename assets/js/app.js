@@ -522,6 +522,7 @@ async function pageListing(id) {
             <span class="fact">${esc(timeAgo(l.created_at))}</span>
             <span class="fact">رقم الإعلان: ${l.id}</span>
           </div>
+          ${["active","sold"].includes(l.status)?`<button type="button" class="btn btn--sm review-jump" id="review-jump">شوف التقييمات واكتب رأيك</button>`:""}
         </div>
         <section class="reviews" id="listing-reviews" aria-label="تقييمات وتعليقات" ${!["active","sold"].includes(l.status) ? "hidden" : ""}></section>
         ${others.length ? `<section class="section">
@@ -563,7 +564,10 @@ async function pageListing(id) {
     <button class="btn btn--amber" id="reveal-mobile">اتصل بالبائع</button>
   </div>`;
 
-  if (["active", "sold"].includes(l.status)) renderListingReviews(l, $("#listing-reviews"));
+  if (["active", "sold"].includes(l.status)) {
+    const reviews=$("#listing-reviews"); renderListingReviews(l,reviews);
+    $("#review-jump").onclick=()=>reviews.scrollIntoView({block:"start"});
+  }
 
   let idx = 0;
   const show = (i) => {
@@ -975,7 +979,7 @@ async function pageShop(userId) {
   const app = $("#app");
   app.innerHTML = `<div class="container"><section class="section">${gridSkeleton(6)}</section></div>`;
   const { data: seller } = await sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since,merchant_activity,avatar_url").eq("id", userId).maybeSingle();
-  if (!seller) { app.innerHTML = `<div class="container">${emptyState("المتجر مش موجود", "يمكن الحساب اتشال.", `<a class="btn" href="#/">الرئيسية</a>`)}</div>`; return; }
+  if (!seller) { app.innerHTML = `<div class="container">${emptyState("البروفايل مش موجود", "يمكن الحساب اتشال.", `<a class="btn" href="#/">الرئيسية</a>`)}</div>`; return; }
   const { rows, count } = await queryListings({ userId, limit: 48 });
   app.innerHTML = `<div class="container">
     <div class="shop-head">
@@ -986,7 +990,7 @@ async function pageShop(userId) {
       </div>
     </div>
     <section class="section"><div class="section__head"><div><h2>${seller.is_merchant ? "إعلانات المتجر" : "إعلانات المستخدم"}</h2></div></div>
-      ${rows.length ? `<div class="grid">${rows.map(cardHTML).join("")}</div>` : emptyState("مفيش إعلانات منشورة", "المتجر ده مفيش عنده إعلانات متاحة دلوقتي.")}
+      ${rows.length ? `<div class="grid">${rows.map(cardHTML).join("")}</div>` : emptyState("مفيش إعلانات منشورة", "الحساب ده مفيش عنده إعلانات متاحة دلوقتي.")}
     </section></div>`;
   bindFavButtons();
 }
@@ -1159,6 +1163,7 @@ async function pageProfile() {
     p.avatar_url = path;
     $("#profile-avatar").innerHTML = avatarHTML(p, true);
     remove.hidden = !path;
+    $("label[for=avatar-file]").textContent = path ? "غيّر صورتك" : "أضف صورتك";
   };
   fileInput.onchange = async () => {
     const file = fileInput.files[0]; if (!file) return;
