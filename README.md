@@ -16,13 +16,15 @@ assets/js/config.js   إعدادات التشغيل (Supabase URL + anon key + �
 assets/js/app.js      منطق الموقع العام
 assets/js/admin.js    منطق لوحة التحكم
 supabase/schema.sql   الجداول + RLS + الفيوهات + Storage policies
+supabase/round2.sql   صلاحيات التجار والحظر وتذاكر الدعم
 supabase/seed.sql     الأقسام + الإعدادات + إعلانات تجريبية
 vercel.json           headers أمنية + CSP
 ```
 
 ## Setup
 1. شغّل `supabase/schema.sql` في SQL editor.
-2. شغّل `supabase/seed.sql` (بعد إنشاء مستخدمي العرض).
+2. شغّل `supabase/round2.sql` بعده.
+3. شغّل `supabase/seed.sql` (بعد إنشاء مستخدمي العرض).
 3. حدّث `assets/js/config.js` بـ URL و anon key.
 4. Deploy على Vercel.
 

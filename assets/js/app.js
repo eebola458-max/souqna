@@ -181,18 +181,26 @@ function activeChips(p, onRemove) {
 
 function bindFilterBar(params, run) {
   const form = $("#filters");
-  const push = (np) => { history.replaceState(null, "", `#/search?${np.toString()}`); run(np); };
+  const push = (np) => {
+    history.replaceState(null, "", `#/search?${np.toString()}`);
+    run(np);
+  };
+  const current = () => new URLSearchParams(location.hash.split("?")[1] || params.toString());
+  const formValues = () => {
+    const np = current();
+    for (const [k, val] of new FormData(form)) {
+      if (String(val).trim()) np.set(k, String(val).trim());
+      else np.delete(k);
+    }
+    return np;
+  };
   form.onsubmit = (e) => {
     e.preventDefault();
-    const np = new URLSearchParams();
-    for (const [k, val] of new FormData(form)) if (String(val).trim()) np.set(k, String(val).trim());
-    const sort = new URLSearchParams(params.toString()).get("sort");
-    if (sort && sort !== "new") np.set("sort", sort);
-    push(np);
+    push(formValues());
   };
   form.onchange = () => form.requestSubmit();
   $$(".chip--sort").forEach((b) => b.onclick = () => {
-    const np = new URLSearchParams(params.toString());
+    const np = formValues();
     if (b.dataset.sort === "new") np.delete("sort"); else np.set("sort", b.dataset.sort);
     push(np);
   });
@@ -346,14 +354,22 @@ async function pageResults(params, cat) {
     <section class="section section--results"><div id="search-grid">${gridSkeleton(8)}</div></section>
   </div>`;
 
+  const grid = $("#search-grid");
+  let generation = 0;
   const run = async (p) => {
+    const request = ++generation;
+    const form = $("#filters");
+    for (const key of ["q", "cat", "gov", "cond", "min", "max"]) form.elements.namedItem(key).value = p.get(key) || "";
+    $$(".chip--sort").forEach((b) => b.classList.toggle("is-active", b.dataset.sort === (p.get("sort") || "new")));
     const g = (k) => p.get(k) || undefined;
     const { rows, count } = await queryListings({
       q: g("q"), category: g("cat"), gov: g("gov"), cond: g("cond"), min: g("min"), max: g("max"),
       sort: g("sort") || "new", featured: p.get("featured") === "1", limit: 48
     });
-    $("#res-count").textContent = `${num(count)} نتيجة`;
-    $("#search-grid").innerHTML = rows.length ? `<div class="grid">${rows.map(cardHTML).join("")}</div>`
+    if (request !== generation || !grid.isConnected) return;
+    const resultCount = $("#res-count");
+    if (resultCount) resultCount.textContent = `${num(count)} نتيجة`;
+    grid.innerHTML = rows.length ? `<div class="grid">${rows.map(cardHTML).join("")}</div>`
       : emptyState("مفيش نتايج", "جرّب كلمة تانية أو وسّع نطاق البحث.", `<a class="btn btn--primary" href="#/search">امسح الفلاتر</a>`);
     bindFavButtons();
     activeChips(p, (np) => { history.replaceState(null, "", `#/search?${np.toString()}`); run(np); });
@@ -395,7 +411,7 @@ async function pageListing(id) {
     app.innerHTML = `<div class="container"><section class="section">${emptyState("الإعلان مش موجود", "يمكن الإعلان اتشال أو الرابط مش صح.", `<a class="btn btn--primary" href="#/">الرئيسية</a>`)}</section></div>`;
     return;
   }
-  const [{ data: seller }, { data: more }] = await Promise.all([
+  const [{ data: seller }, more] = await Promise.all([
     sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since").eq("id", l.user_id).maybeSingle(),
     queryListings({ userId: l.user_id, limit: 8 })
   ]);
@@ -406,7 +422,7 @@ async function pageListing(id) {
   const images = (l.images && l.images.length) ? l.images : [PLACEHOLDER];
   const condMap = { new: "جديد", like_new: "كسر زيرو", used: "مستعمل" };
   const attrs = l.attributes && typeof l.attributes === "object" ? Object.entries(l.attributes).filter(([, v]) => v !== "" && v != null) : [];
-  const others = (more.rows || []).filter((x) => Number(x.id) !== Number(l.id)).slice(0, 4);
+  const others = more.rows.filter((x) => Number(x.id) !== Number(l.id)).slice(0, 4);
   const merchant = seller && seller.is_merchant;
   app.innerHTML = `<div class="container">
     <div class="breadcrumb"><a href="#/">الرئيسية</a><span>/</span><a href="#/c/${esc(l.categories ? l.categories.slug : "")}">${esc(l.categories ? l.categories.name : "")}</a><span>/</span><span>${esc(l.title)}</span></div>
@@ -759,7 +775,7 @@ async function pagePost(editId) {
       }
       const { error: phErr } = await sb.rpc("set_listing_phone", { p_listing_id: savedId, p_phone: phone });
       if (phErr) throw phErr;
-      toast(editId ? "تم حفظ التعديلات ✅" : "إعلانك اتنشر وهو دلوقتي في المراجعة ✅", "ok");
+      toast(editId ? "تم حفظ التعديلات" : "إعلانك اتنشر وهو دلوقتي في المراجعة", "ok");
       location.hash = `#/l/${savedId}`;
     } catch (err) {
       console.error(err);
@@ -827,7 +843,7 @@ async function pageMerchant() {
     });
     btn.disabled = false;
     if (error) { toast(error.message || "مش قادرين نبعت الطلب", "err"); return; }
-    toast("طلبك اتبعت وهيتراجع قريب ✅", "ok");
+    toast("طلبك اتبعت وهيتراجع قريب", "ok");
     pageMerchant();
   };
 }
@@ -889,7 +905,7 @@ async function pageSupport() {
         p_priority: m.querySelector("#t-prio").value
       });
       if (error) { toast(error.message || "مش قادرين نبعت التذكرة", "err"); return; }
-      closeModal(); toast("تم فتح التذكرة ✅", "ok");
+      closeModal(); toast("تم فتح التذكرة", "ok");
       location.hash = `#/support/${id}`;
     };
   };
@@ -1004,7 +1020,7 @@ async function pageProfile() {
     if (phone && !/^01[0-9]{9}$/.test(phone)) { toast("رقم الموبايل غير صحيح", "err"); return; }
     const { error } = await sb.from("profiles").update({ full_name: f.full_name.value.trim().slice(0, 60), phone, governorate: f.governorate.value, city: f.city.value.trim().slice(0, 40) }).eq("id", state.user.id);
     if (error) { toast("مش قادرين نحفظ", "err"); return; }
-    toast("تم الحفظ ✅", "ok"); await loadProfile(); paintChrome();
+    toast("تم الحفظ", "ok"); await loadProfile(); paintChrome();
   };
   $("#logout").onclick = async () => { await sb.auth.signOut(); state.user = null; state.profile = null; state.favs = new Set(); toast("تم تسجيل الخروج", "ok"); location.hash = "#/"; };
 }

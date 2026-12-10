@@ -195,7 +195,7 @@ async function pageMerchants(params) {
       if (!approve && note.length < 3) { toast("اكتب سبب الرفض", "err"); return; }
       const { error } = await sb.rpc("review_merchant_request", { p_id: Number(id), p_approve: approve, p_note: note });
       if (error) { toast(error.message || "فشل", "err"); return; }
-      closeModal(); toast(approve ? "تم اعتماد المتجر ✅" : "تم رفض الطلب", "ok"); pageMerchants(params);
+      closeModal(); toast(approve ? "تم اعتماد المتجر" : "تم رفض الطلب", "ok"); pageMerchants(params);
     };
   };
   $$("[data-ok]").forEach((b) => b.onclick = () => review(b.dataset.ok, true));
@@ -260,7 +260,7 @@ async function pageBans(params) {
   $$("[data-unban]").forEach((b) => b.onclick = async () => {
     const { error } = await sb.rpc("clear_ban", { p_user_id: b.dataset.unban });
     if (error) return toast(error.message || "فشل", "err");
-    toast("تم فك الحظر ✅", "ok"); pageBans(params);
+    toast("تم فك الحظر", "ok"); pageBans(params);
   });
 }
 
@@ -313,12 +313,12 @@ async function pageTicket(id) {
     if (body.length < 2) { toast("اكتب رد", "err"); return; }
     const { error } = await sb.rpc("reply_ticket", { p_ticket_id: Number(id), p_body: body });
     if (error) { toast(error.message || "فشل", "err"); return; }
-    toast("تم إرسال الرد ✅", "ok"); pageTicket(id);
+    toast("تم إرسال الرد", "ok"); pageTicket(id);
   };
   $("#t-status").onchange = async (e) => {
     const { error } = await sb.rpc("set_ticket_status", { p_ticket_id: Number(id), p_status: e.target.value });
     if (error) return toast(error.message || "فشل", "err");
-    toast("تم تحديث الحالة ✅", "ok");
+    toast("تم تحديث الحالة", "ok");
   };
 }
 
@@ -362,7 +362,7 @@ async function drawListings(status, q) {
   $$("[data-approve]").forEach((b) => b.onclick = async () => {
     const { error } = await sb.from("listings").update({ status: "active", approved_at: new Date().toISOString(), rejection_reason: null }).eq("id", b.dataset.approve);
     if (error) return toast("فشل الاعتماد: " + error.message, "err");
-    toast("تم اعتماد الإعلان ونشره ✅", "ok"); drawListings(status, q);
+    toast("تم اعتماد الإعلان ونشره", "ok"); drawListings(status, q);
   });
   $$("[data-reject]").forEach((b) => b.onclick = () => {
     const m = modal(`<h3>رفض الإعلان</h3><p class="sub">اكتب سبب الرفض — هيظهر لصاحب الإعلان.</p>
@@ -432,7 +432,7 @@ async function pageListing(id) {
       </div>
     </div>`;
   const ap = $("#ap"), rj = $("#rj"), ft = $("#ft");
-  if (ap) ap.onclick = async () => { const { error } = await sb.from("listings").update({ status: "active", approved_at: new Date().toISOString(), rejection_reason: null }).eq("id", id); if (error) return toast("فشل", "err"); toast("تم النشر ✅", "ok"); pageListing(id); };
+  if (ap) ap.onclick = async () => { const { error } = await sb.from("listings").update({ status: "active", approved_at: new Date().toISOString(), rejection_reason: null }).eq("id", id); if (error) return toast("فشل", "err"); toast("تم النشر", "ok"); pageListing(id); };
   if (rj) rj.onclick = async () => { const { error } = await sb.from("listings").update({ status: "rejected", rejection_reason: "تم الرفض من صفحة الإعلان" }).eq("id", id); if (error) return toast("فشل", "err"); toast("تم الرفض", "ok"); pageListing(id); };
   ft.onclick = async () => { const { error } = await sb.from("listings").update({ is_featured: !l.is_featured }).eq("id", id); if (error) return toast("فشل", "err"); toast("تم التحديث ⭐", "ok"); pageListing(id); };
 }
@@ -478,7 +478,7 @@ async function pageUsers(params) {
   $$("[data-unban]").forEach((b) => b.onclick = async () => {
     const { error } = await sb.from("profiles").update({ is_banned: false, ban_reason: null }).eq("id", b.dataset.unban);
     if (error) return toast("فشل إلغاء الحظر", "err");
-    toast("تم إلغاء الحظر ✅", "ok"); pageUsers(new URLSearchParams({ q }));
+    toast("تم إلغاء الحظر", "ok"); pageUsers(new URLSearchParams({ q }));
   });
 }
 
@@ -521,15 +521,15 @@ async function pageUser(id) {
     };
   };
   if (ub) ub.onclick = async () => {
-    const { error } = await sb.from("profiles").update({ is_banned: false, ban_reason: null }).eq("id", id);
+    const { error } = await sb.rpc("clear_ban", { p_user_id: id });
     if (error) return toast("فشل", "err");
-    toast("تم إلغاء الحظر ✅", "ok"); pageUser(id);
+    toast("تم إلغاء الحظر", "ok"); pageUser(id);
   };
   const mkmerch = $("#mkmerch"), rmmerch = $("#rmmerch");
   if (mkmerch) mkmerch.onclick = async () => {
     const { error } = await sb.rpc("set_merchant", { p_user_id: id, p_is_merchant: true, p_shop_name: u.full_name || "" });
     if (error) return toast(error.message || "فشل", "err");
-    toast("تم اعتماد الحساب كتاجر ✅", "ok"); pageUser(id);
+    toast("تم اعتماد الحساب كتاجر", "ok"); pageUser(id);
   };
   if (rmmerch) rmmerch.onclick = async () => {
     const { error } = await sb.rpc("set_merchant", { p_user_id: id, p_is_merchant: false, p_shop_name: null });
@@ -540,12 +540,12 @@ async function pageUser(id) {
   if (mk) mk.onclick = async () => {
     const { error } = await sb.rpc("set_admin", { p_user_id: id, p_is_admin: true });
     if (error) return toast(error.message || "فشل", "err");
-    toast("تم ترقية المستخدم لأدمن ✅", "ok"); pageUser(id);
+    toast("تم ترقية المستخدم لأدمن", "ok"); pageUser(id);
   };
   if (rm) rm.onclick = async () => {
     const { error } = await sb.rpc("set_admin", { p_user_id: id, p_is_admin: false });
     if (error) return toast(error.message || "فشل", "err");
-    toast("تم إلغاء صلاحية الأدمن ✅", "ok"); pageUser(id);
+    toast("تم إلغاء صلاحية الأدمن", "ok"); pageUser(id);
   };
 }
 
@@ -581,7 +581,7 @@ async function pageReports(params) {
   $$("[data-resolve]").forEach((b) => b.onclick = async () => {
     const { error } = await sb.from("reports").update({ status: "resolved", resolved_at: new Date().toISOString(), resolved_by: state.profile.id, admin_note: "تمت المراجعة" }).eq("id", b.dataset.resolve);
     if (error) return toast("فشل", "err");
-    toast("تم حل البلاغ ✅", "ok"); pageReports(new URLSearchParams({ status }));
+    toast("تم حل البلاغ", "ok"); pageReports(new URLSearchParams({ status }));
   });
   $$("[data-dismiss]").forEach((b) => b.onclick = async () => {
     const { error } = await sb.from("reports").update({ status: "dismissed", resolved_at: new Date().toISOString(), resolved_by: state.profile.id, admin_note: "بلاغ غير مستحق" }).eq("id", b.dataset.dismiss);
@@ -592,7 +592,7 @@ async function pageReports(params) {
     const { error: e1 } = await sb.from("listings").update({ status: "rejected", rejection_reason: "تم إزالته بعد بلاغ من المستخدمين" }).eq("id", b.dataset.lid);
     const { error: e2 } = await sb.from("reports").update({ status: "resolved", resolved_at: new Date().toISOString(), resolved_by: state.profile.id, admin_note: "تم شيل الإعلان" }).eq("id", b.dataset.takedown);
     if (e1 || e2) return toast("فشل", "err");
-    toast("تم شيل الإعلان وحل البلاغ ✅", "ok"); pageReports(new URLSearchParams({ status }));
+    toast("تم شيل الإعلان وحل البلاغ", "ok"); pageReports(new URLSearchParams({ status }));
   });
 }
 
@@ -640,7 +640,7 @@ async function pageCategories() {
       if (!name) return toast("اكتب اسم القسم", "err");
       const { error } = await sb.from("categories").insert({ name, slug, icon: "", image_url: m.querySelector("#ci").value.trim() || null, sort_order: Number(m.querySelector("#co").value) || 100, fields, is_active: m.querySelector("#ca").checked });
       if (error) return toast("فشل: " + error.message, "err");
-      closeModal(); toast("تم إضافة القسم ✅", "ok"); pageCategories();
+      closeModal(); toast("تم إضافة القسم", "ok"); pageCategories();
     };
   };
   $$("[data-edit]").forEach((b) => b.onclick = () => {
@@ -656,7 +656,7 @@ async function pageCategories() {
         fields, is_active: m.querySelector("#ca").checked
       }).eq("id", c.id);
       if (error) return toast("فشل: " + error.message, "err");
-      closeModal(); toast("تم الحفظ ✅", "ok"); pageCategories();
+      closeModal(); toast("تم الحفظ", "ok"); pageCategories();
     };
   });
   $$("[data-cdel]").forEach((b) => b.onclick = async () => {
@@ -691,7 +691,7 @@ async function pageSettings() {
     const rows = ["site_name", "contact_email", "contact_phone", "site_description", "footer_text"].map((k) => ({ key: k, value: String(f[k].value || "").slice(0, 300) }));
     const { error } = await sb.from("settings").upsert(rows);
     if (error) return toast("فشل الحفظ", "err");
-    toast("تم حفظ الإعدادات ✅", "ok");
+    toast("تم حفظ الإعدادات", "ok");
   };
 }
 
