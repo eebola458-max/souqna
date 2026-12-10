@@ -44,7 +44,7 @@ const state = { user: null, profile: null, cats: [], settings: {}, favs: new Set
 
 /* ---------------- data ---------------- */
 async function loadCategories() {
-  const { data } = await sb.from("categories").select("id,name,slug,icon,fields,sort_order,is_active").eq("is_active", true).order("sort_order");
+  const { data } = await sb.from("categories").select("id,name,slug,icon,image_url,fields,sort_order,is_active").eq("is_active", true).order("sort_order");
   state.cats = data || [];
 }
 async function loadSettings() {
@@ -58,7 +58,7 @@ async function loadFavs() {
 }
 async function loadProfile() {
   if (!state.user) { state.profile = null; return null; }
-  const { data } = await sb.from("profiles").select("id,email,full_name,phone,governorate,city,is_admin,is_banned,created_at").eq("id", state.user.id).maybeSingle();
+  const { data } = await sb.from("profiles").select("id,email,full_name,phone,governorate,city,is_admin,is_banned,banned_until,ban_reason,is_merchant,shop_name,merchant_since,created_at").eq("id", state.user.id).maybeSingle();
   state.profile = data || null;
   return state.profile;
 }
@@ -95,11 +95,10 @@ async function queryListings(o = {}) {
 /* ---------------- cards ---------------- */
 function cardHTML(l) {
   const img = (l.images && l.images[0]) || PLACEHOLDER;
-  const cat = l.categories ? l.categories.name : "";
   const fav = state.favs.has(Number(l.id));
   const badges = [];
   if (l.status === "sold") badges.push(`<span class="badge badge--sold">تم البيع</span>`);
-  if (l.is_featured) badges.push(`<span class="badge badge--amber">مميز ⭐</span>`);
+  if (l.is_featured) badges.push(`<span class="badge badge--amber">مميز</span>`);
   if (l.condition === "new") badges.push(`<span class="badge badge--mint">جديد</span>`);
   return `
   <article class="card" data-id="${l.id}">
@@ -115,10 +114,90 @@ function cardHTML(l) {
       <a class="card__title" href="#/l/${l.id}">${esc(l.title)}</a>
       <div class="card__meta">
         <span class="loc"><svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="10" r="2.4" stroke="currentColor" stroke-width="1.8"/></svg><span>${esc(l.city || l.governorate || "مصر")}</span></span>
-        <span>${esc(cat)}</span>
+        <span class="card__time">${esc(timeAgo(l.created_at))}</span>
       </div>
     </div>
   </article>`;
+}
+
+function catCardHTML(c) {
+  return `<a class="cat-card" href="#/c/${esc(c.slug)}">
+    <span class="cat-card__media">${c.image_url ? `<img src="${esc(c.image_url)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('is-empty');this.remove()">` : ``}<span class="cat-card__scrim"></span></span>
+    <span class="cat-card__name">${esc(c.name)}</span>
+  </a>`;
+}
+
+const SORTS = [["new", "الأحدث"], ["cheap", "الأرخص"], ["expensive", "الأغلى"], ["views", "الأكتر مشاهدة"]];
+const COND_LABEL = { new: "جديد", like_new: "كسر زيرو", used: "مستعمل" };
+
+function filterBarHTML(p) {
+  const v = (k) => p.get(k) || "";
+  const sort = v("sort") || "new";
+  return `
+  <div class="search-bar" id="search-bar">
+    <form class="search-bar__form" id="filters">
+      <div class="sb-field sb-field--grow">
+        <input class="input" type="search" name="q" value="${esc(v("q"))}" placeholder="بتدور على إيه؟" aria-label="بحث">
+      </div>
+      <div class="sb-field"><select class="select" name="cat" aria-label="القسم"><option value="">كل الأقسام</option>${state.cats.map((c) => `<option value="${c.id}" ${String(c.id) === String(v("cat")) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
+      <div class="sb-field"><select class="select" name="gov" aria-label="المحافظة"><option value="">كل المحافظات</option>${GOVERNORATES.map((g) => `<option ${g === v("gov") ? "selected" : ""}>${esc(g)}</option>`).join("")}</select></div>
+      <div class="sb-field"><select class="select" name="cond" aria-label="الحالة"><option value="">الحالة</option><option value="new" ${v("cond") === "new" ? "selected" : ""}>جديد</option><option value="like_new" ${v("cond") === "like_new" ? "selected" : ""}>كسر زيرو</option><option value="used" ${v("cond") === "used" ? "selected" : ""}>مستعمل</option></select></div>
+      <div class="sb-field sb-field--price"><input class="input" type="number" min="0" name="min" value="${esc(v("min"))}" placeholder="من" aria-label="أقل سعر"></div>
+      <div class="sb-field sb-field--price"><input class="input" type="number" min="0" name="max" value="${esc(v("max"))}" placeholder="لـ" aria-label="أعلى سعر"></div>
+      <button class="btn btn--primary sb-go" type="submit">ابحث</button>
+    </form>
+    <div class="sort-row">
+      <div class="sort-chips">${SORTS.map(([k, label]) => `<button class="chip chip--sort ${sort === k ? "is-active" : ""}" data-sort="${k}">${label}</button>`).join("")}</div>
+      <button class="chip chip--more" id="more-filters" type="button">فلاتر أكتر</button>
+    </div>
+    <div class="chips" id="active-chips"></div>
+  </div>`;
+}
+
+function activeChips(p, onRemove) {
+  const labels = {
+    cat: () => (state.cats.find((c) => String(c.id) === String(p.get("cat"))) || {}).name,
+    gov: () => p.get("gov"),
+    cond: () => COND_LABEL[p.get("cond")],
+    min: () => "من " + num(p.get("min")),
+    max: () => "لـ " + num(p.get("max")),
+    q: () => `"${p.get("q")}"`,
+    featured: () => "مميزة"
+  };
+  const keys = ["q", "cat", "gov", "cond", "min", "max", "featured"].filter((k) => p.get(k));
+  const el = $("#active-chips");
+  if (!el) return;
+  el.innerHTML = keys.length
+    ? keys.map((k) => `<button class="chip chip--on" data-drop="${k}">${esc(labels[k]() || "")}<span aria-hidden="true">×</span></button>`).join("") + `<button class="chip chip--clear" data-drop="all">امسح الكل</button>`
+    : "";
+  $$("#active-chips [data-drop]").forEach((b) => b.onclick = () => {
+    const k = b.dataset.drop;
+    const np = new URLSearchParams(p.toString());
+    if (k === "all") { ["q", "cat", "gov", "cond", "min", "max", "featured"].forEach((x) => np.delete(x)); }
+    else np.delete(k);
+    onRemove(np);
+  });
+}
+
+function bindFilterBar(params, run) {
+  const form = $("#filters");
+  const push = (np) => { history.replaceState(null, "", `#/search?${np.toString()}`); run(np); };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const np = new URLSearchParams();
+    for (const [k, val] of new FormData(form)) if (String(val).trim()) np.set(k, String(val).trim());
+    const sort = new URLSearchParams(params.toString()).get("sort");
+    if (sort && sort !== "new") np.set("sort", sort);
+    push(np);
+  };
+  form.onchange = () => form.requestSubmit();
+  $$(".chip--sort").forEach((b) => b.onclick = () => {
+    const np = new URLSearchParams(params.toString());
+    if (b.dataset.sort === "new") np.delete("sort"); else np.set("sort", b.dataset.sort);
+    push(np);
+  });
+  const more = $("#more-filters");
+  if (more) more.onclick = () => $("#search-bar").classList.toggle("is-open");
 }
 
 function gridSkeleton(n = 8) {
@@ -136,8 +215,8 @@ function emptyState(title, sub, cta) {
 function paintChrome() {
   const strip = $("#cat-strip");
   const active = (location.hash.match(/^#\/c\/([^?]+)/) || [])[1];
-  strip.innerHTML = `<a class="cat-chip ${!active && !location.hash.startsWith("#/search") ? "is-active" : ""}" href="#/">🏠 الرئيسية</a>` +
-    state.cats.map((c) => `<a class="cat-chip ${active === c.slug ? "is-active" : ""}" href="#/c/${c.slug}"><span class="emoji">${esc(c.icon)}</span>${esc(c.name)}</a>`).join("");
+  strip.innerHTML = `<a class="cat-chip ${!active && !location.hash.startsWith("#/search") ? "is-active" : ""}" href="#/">الرئيسية</a>` +
+    state.cats.map((c) => `<a class="cat-chip ${active === c.slug ? "is-active" : ""}" href="#/c/${c.slug}">${esc(c.name)}</a>`).join("");
   const fc = $("#footer-cats");
   if (fc) fc.innerHTML = state.cats.slice(0, 6).map((c) => `<a href="#/c/${c.slug}">${esc(c.name)}</a>`).join("");
   const s = state.settings;
@@ -181,16 +260,19 @@ function paintChrome() {
 /* ---------------- pages ---------------- */
 async function pageHome() {
   const app = $("#app");
-  const [latest, featured] = await Promise.all([
+  const [latest, featured, popular] = await Promise.all([
     queryListings({ limit: 16 }),
-    queryListings({ limit: 4, featured: true })
+    queryListings({ limit: 4, featured: true }),
+    queryListings({ limit: 10, sort: "views" })
   ]);
   const total = latest.count;
   const featRows = featured.rows.length ? featured.rows : latest.rows.slice(0, 4);
+  const heroCats = ["cars", "real-estate", "mobiles", "furniture"].map((sl) => state.cats.find((c) => c.slug === sl)).filter(Boolean);
   app.innerHTML = `
   <section class="hero">
     <div class="container hero__inner">
-      <div>
+      <div class="hero__copy">
+        <span class="hero__eyebrow">سوق مصر الأول للبيع والشراء</span>
         <h1>كل اللي تحتاجه، <em>على بعد خطوة</em></h1>
         <p class="sub">بيع واشتري في ${esc(state.settings.site_name || "سوقنا")} — سيارات، موبايلات، عقارات، أثاث وأكتر. اعرض إعلانك مجاناً ووصّل لآلاف المشترين في محافظتك.</p>
         <form class="hero-search" id="hero-form">
@@ -204,20 +286,23 @@ async function pageHome() {
         </div>
       </div>
       <div class="hero-art">
-        <div class="tile">🚗</div><div class="tile">📱</div><div class="tile">🏠</div><div class="tile">🛋️</div>
+        ${heroCats.map((c) => `<a class="tile" href="#/c/${esc(c.slug)}">${c.image_url ? `<img src="${esc(c.image_url)}" alt="${esc(c.name)}" loading="eager">` : ``}<span>${esc(c.name)}</span></a>`).join("")}
       </div>
     </div>
   </section>
   <div class="container">
-    <section class="section">
-      <div class="section__head"><div><h2>اتفرج على الأقسام</h2><p>اختار القسم اللي يهمك وابدأ</p></div></div>
-      <div class="cat-grid">
-        ${state.cats.map((c) => `<a class="cat-card" href="#/c/${c.slug}"><span class="ico">${esc(c.icon)}</span><b>${esc(c.name)}</b></a>`).join("")}
-      </div>
+    <section class="section section--cats">
+      <div class="section__head"><div><h2>اتفرج على الأقسام</h2><p>اختار القسم اللي يهمك وابدأ</p></div><a class="link-more" href="#/search">كل الإعلانات ←</a></div>
+      <div class="cat-grid">${state.cats.map(catCardHTML).join("")}</div>
     </section>
+    ${popular.rows.length ? `
+    <section class="section">
+      <div class="section__head"><div><h2>الأكثر مشاهدة</h2><p>الإعلانات اللي الناس بتتفرج عليها أكتر</p></div><a class="link-more" href="#/search?sort=views">شوف الكل ←</a></div>
+      <div class="rail">${popular.rows.map((l) => `<div class="rail__item">${cardHTML(l)}</div>`).join("")}</div>
+    </section>` : ""}
     ${featRows.length ? `
     <section class="section">
-      <div class="section__head"><div><h2>إعلانات مميزة ⭐</h2><p>أكتر الإعلانات اللي بتشد الانتباه</p></div><a class="link-more" href="#/search?featured=1">شوف الكل ←</a></div>
+      <div class="section__head"><div><h2>إعلانات مميزة</h2><p>أكتر الإعلانات اللي بتشد الانتباه</p></div><a class="link-more" href="#/search?featured=1">شوف الكل ←</a></div>
       <div class="grid">${featRows.map(cardHTML).join("")}</div>
     </section>` : ""}
     <section class="section">
@@ -226,64 +311,80 @@ async function pageHome() {
     </section>
   </div>`;
   $("#hero-form").onsubmit = (e) => { e.preventDefault(); location.hash = `#/search?q=${encodeURIComponent($("#hero-q").value.trim())}`; };
+  bindFavButtons();
+}
+
+function bindFavButtons() {
+  $$("[data-fav]").forEach((b) => b.onclick = async (e) => {
+    e.preventDefault();
+    if (!state.user) { location.hash = "#/login"; return; }
+    await toggleFav(b.dataset.fav);
+    const on = state.favs.has(Number(b.dataset.fav));
+    b.classList.toggle("is-on", on);
+    b.querySelector("svg").setAttribute("fill", on ? "currentColor" : "none");
+  });
 }
 
 async function pageCategory(slug) {
-  const app = $("#app");
   const cat = state.cats.find((c) => c.slug === slug);
-  if (!cat) { app.innerHTML = `<div class="container">${emptyState("القسم مش موجود", "يمكن القسم اتشال أو الرابط غلط.")}</div>`; return; }
-  app.innerHTML = `<div class="container"><div class="breadcrumb"><a href="#/">الرئيسية</a><span>/</span><span>${esc(cat.name)}</span></div>
-    <section class="section"><div class="section__head"><div><h2>${esc(cat.icon)} ${esc(cat.name)}</h2><p id="cat-count">جاري التحميل...</p></div></div>
-    <div id="cat-grid">${gridSkeleton(8)}</div></section></div>`;
-  const { rows, count } = await queryListings({ category: cat.id, limit: 48 });
-  $("#cat-count").textContent = `${num(count)} إعلان في ${cat.name}`;
-  $("#cat-grid").innerHTML = rows.length ? `<div class="grid">${rows.map(cardHTML).join("")}</div>`
-    : emptyState("مفيش إعلانات في القسم ده لسه", "كن أول من يعرض حاجة هنا.", `<a class="btn btn--primary" href="#/post">أضف إعلان</a>`);
+  if (!cat) { $("#app").innerHTML = `<div class="container">${emptyState("القسم مش موجود", "يمكن القسم اتشال أو الرابط غلط.")}</div>`; return; }
+  const params = new URLSearchParams();
+  params.set("cat", cat.id);
+  await pageResults(params, cat);
 }
 
 async function pageSearch(params) {
+  await pageResults(params, null);
+}
+
+async function pageResults(params, cat) {
   const app = $("#app");
-  const q = params.get("q") || "";
-  const catId = params.get("cat") || "";
-  const gov = params.get("gov") || "";
-  const cond = params.get("cond") || "";
-  const min = params.get("min") || "";
-  const max = params.get("max") || "";
-  const sort = params.get("sort") || "new";
-  const featured = params.get("featured") === "1";
   app.innerHTML = `<div class="container">
-    <div class="breadcrumb"><a href="#/">الرئيسية</a><span>/</span><span>بحث</span></div>
-    <section class="section">
-      <div class="section__head"><div><h2>${q ? `نتايج البحث عن "${esc(q)}"` : "كل الإعلانات"}</h2><p id="res-count">جاري التحميل...</p></div></div>
-      <form class="filters" id="filters">
-        <div class="field"><label>القسم</label><select class="select" name="cat"><option value="">كل الأقسام</option>${state.cats.map((c) => `<option value="${c.id}" ${String(c.id) === String(catId) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
-        <div class="field"><label>المحافظة</label><select class="select" name="gov"><option value="">كل المحافظات</option>${GOVERNORATES.map((g) => `<option ${g === gov ? "selected" : ""}>${esc(g)}</option>`).join("")}</select></div>
-        <div class="field"><label>الحالة</label><select class="select" name="cond"><option value="">الكل</option><option value="new" ${cond === "new" ? "selected" : ""}>جديد</option><option value="like_new" ${cond === "like_new" ? "selected" : ""}>كسر زيرو</option><option value="used" ${cond === "used" ? "selected" : ""}>مستعمل</option></select></div>
-        <div class="field"><label>من سعر</label><input class="input" type="number" min="0" name="min" value="${esc(min)}" placeholder="0"></div>
-        <div class="field"><label>لـ سعر</label><input class="input" type="number" min="0" name="max" value="${esc(max)}" placeholder="بلا حد"></div>
-        <div class="field"><label>الترتيب</label><select class="select" name="sort">
-          <option value="new" ${sort === "new" ? "selected" : ""}>الأحدث</option>
-          <option value="cheap" ${sort === "cheap" ? "selected" : ""}>الأرخص</option>
-          <option value="expensive" ${sort === "expensive" ? "selected" : ""}>الأغلى</option>
-          <option value="views" ${sort === "views" ? "selected" : ""}>الأكتر مشاهدة</option></select></div>
-      </form>
-      <div id="search-grid">${gridSkeleton(8)}</div>
-    </section></div>`;
-  const run = async () => {
-    const { rows, count } = await queryListings({ q, category: catId || undefined, gov, cond, min, max, sort, featured, limit: 48 });
+    ${cat ? `<div class="cat-hero">${cat.image_url ? `<img src="${esc(cat.image_url)}" alt="" class="cat-hero__img">` : ""}<div class="cat-hero__body"><div class="breadcrumb"><a href="#/">الرئيسية</a><span>/</span><span>${esc(cat.name)}</span></div><h1>${esc(cat.name)}</h1><p id="res-count">جاري التحميل...</p></div></div>`
+      : `<div class="breadcrumb" style="padding-top:14px"><a href="#/">الرئيسية</a><span>/</span><span>${params.get("q") ? `بحث عن "${esc(params.get("q"))}"` : "كل الإعلانات"}</span></div>`}
+    ${filterBarHTML(params)}
+    <section class="section section--results"><div id="search-grid">${gridSkeleton(8)}</div></section>
+  </div>`;
+
+  const run = async (p) => {
+    const g = (k) => p.get(k) || undefined;
+    const { rows, count } = await queryListings({
+      q: g("q"), category: g("cat"), gov: g("gov"), cond: g("cond"), min: g("min"), max: g("max"),
+      sort: g("sort") || "new", featured: p.get("featured") === "1", limit: 48
+    });
     $("#res-count").textContent = `${num(count)} نتيجة`;
     $("#search-grid").innerHTML = rows.length ? `<div class="grid">${rows.map(cardHTML).join("")}</div>`
       : emptyState("مفيش نتايج", "جرّب كلمة تانية أو وسّع نطاق البحث.", `<a class="btn btn--primary" href="#/search">امسح الفلاتر</a>`);
+    bindFavButtons();
+    activeChips(p, (np) => { history.replaceState(null, "", `#/search?${np.toString()}`); run(np); });
   };
-  $("#filters").onchange = () => {
-    const f = new FormData($("#filters"));
-    const p = new URLSearchParams();
-    if (q) p.set("q", q);
-    for (const [k, v] of f) if (v) p.set(k, v);
-    history.replaceState(null, "", `#/search?${p}`);
-    run();
-  };
-  await run();
+  bindFilterBar(params, run);
+  await run(params);
+}
+
+function banNotice(p) {
+  if (!p) return "";
+  const permanent = p.is_banned === true;
+  const until = p.banned_until ? new Date(p.banned_until) : null;
+  const active = permanent || (until && until.getTime() > Date.now());
+  if (!active) return "";
+  const left = until && !permanent ? humanLeft(until) : "دائم";
+  return `<div class="notice notice--danger">
+    <b>حسابك موقوف ${permanent ? "بشكل دائم" : "مؤقتاً"}</b>
+    <p>${esc(p.ban_reason || "مخالفة سياسة الاستخدام")}</p>
+    <span class="notice__meta">${permanent ? "الحظر دائم ومش هيتشال تلقائياً." : "هيتشال تلقائياً بعد " + esc(left) + "."}</span>
+  </div>`;
+}
+
+function humanLeft(date) {
+  const ms = date.getTime() - Date.now();
+  if (ms <= 0) return "خلص";
+  const d = Math.floor(ms / 86400000);
+  const h = Math.floor((ms % 86400000) / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
+  if (d > 0) return `${num(d)} يوم و${num(h)} ساعة`;
+  if (h > 0) return `${num(h)} ساعة و${num(m)} دقيقة`;
+  return `${num(m)} دقيقة`;
 }
 
 async function pageListing(id) {
@@ -294,7 +395,10 @@ async function pageListing(id) {
     app.innerHTML = `<div class="container"><section class="section">${emptyState("الإعلان مش موجود", "يمكن الإعلان اتشال أو الرابط مش صح.", `<a class="btn btn--primary" href="#/">الرئيسية</a>`)}</section></div>`;
     return;
   }
-  const { data: seller } = await sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_banned").eq("id", l.user_id).maybeSingle();
+  const [{ data: seller }, { data: more }] = await Promise.all([
+    sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since").eq("id", l.user_id).maybeSingle(),
+    queryListings({ userId: l.user_id, limit: 8 })
+  ]);
   const mine = state.user && state.user.id === l.user_id;
   const isFav = state.favs.has(Number(l.id));
   const seenKey = "seen:" + l.id;
@@ -302,53 +406,82 @@ async function pageListing(id) {
   const images = (l.images && l.images.length) ? l.images : [PLACEHOLDER];
   const condMap = { new: "جديد", like_new: "كسر زيرو", used: "مستعمل" };
   const attrs = l.attributes && typeof l.attributes === "object" ? Object.entries(l.attributes).filter(([, v]) => v !== "" && v != null) : [];
+  const others = (more.rows || []).filter((x) => Number(x.id) !== Number(l.id)).slice(0, 4);
+  const merchant = seller && seller.is_merchant;
   app.innerHTML = `<div class="container">
     <div class="breadcrumb"><a href="#/">الرئيسية</a><span>/</span><a href="#/c/${esc(l.categories ? l.categories.slug : "")}">${esc(l.categories ? l.categories.name : "")}</a><span>/</span><span>${esc(l.title)}</span></div>
     <div class="detail">
       <div>
-        <div class="gallery">
-          <div class="gallery__main"><img id="main-img" src="${esc(images[0])}" alt="${esc(l.title)}" onerror="this.src='${PLACEHOLDER}'"></div>
-          ${images.length > 1 ? `<div class="gallery__thumbs">${images.map((src, i) => `<button class="${i === 0 ? "is-active" : ""}" data-src="${esc(src)}"><img src="${esc(src)}" alt=""></button>`).join("")}</div>` : ""}
+        <div class="gallery" id="gallery">
+          <div class="gallery__main"><img id="main-img" src="${esc(images[0])}" alt="${esc(l.title)}" onerror="this.src='${PLACEHOLDER}'">
+            ${images.length > 1 ? `<span class="gallery__count"><span id="img-idx">1</span>/${images.length}</span>` : ""}</div>
+          ${images.length > 1 ? `<div class="gallery__thumbs">${images.map((src, i) => `<button class="${i === 0 ? "is-active" : ""}" data-src="${esc(src)}" aria-label="صورة ${i + 1}"><img src="${esc(src)}" alt=""></button>`).join("")}</div>` : ""}
         </div>
         <div class="detail-desc">
           <h3>وصف الإعلان</h3>
           <div class="body">${esc(l.description || "مفيش وصف مكتوب.")}</div>
           ${attrs.length ? `<div class="detail-facts" style="margin-top:14px">${attrs.map(([k, v]) => `<span class="fact"><b>${esc(k)}:</b> ${esc(v)}</span>`).join("")}</div>` : ""}
           <div class="detail-facts" style="margin-top:12px">
-            <span class="fact">👁 ${num(l.views)} مشاهدة</span>
-            <span class="fact">🕒 ${esc(timeAgo(l.created_at))}</span>
+            <span class="fact">${num(l.views)} مشاهدة</span>
+            <span class="fact">${esc(timeAgo(l.created_at))}</span>
             <span class="fact">رقم الإعلان: ${l.id}</span>
           </div>
         </div>
+        ${others.length ? `<section class="section">
+          <div class="section__head"><div><h2>إعلانات تانية من ${esc((seller && (seller.shop_name || seller.full_name)) || "نفس البائع")}</h2></div>${merchant ? `<a class="link-more" href="#/shop/${esc(l.user_id)}">المتجر كامل ←</a>` : ""}</div>
+          <div class="grid">${others.map(cardHTML).join("")}</div>
+        </section>` : ""}
       </div>
       <aside class="detail-panel">
         <div class="detail-price">${money(l.price, l.is_negotiable)}</div>
         <h1 class="detail-title">${esc(l.title)}</h1>
         <div class="detail-facts">
-          <span class="fact">📦 ${esc(condMap[l.condition] || "مستعمل")}</span>
-          <span class="fact">📍 ${esc(l.governorate)}${l.city ? " - " + esc(l.city) : ""}</span>
+          <span class="fact">${esc(condMap[l.condition] || "مستعمل")}</span>
+          <span class="fact">${esc(l.governorate)}${l.city ? " - " + esc(l.city) : ""}</span>
+          <span class="fact">${esc(l.categories ? l.categories.name : "")}</span>
         </div>
         <div class="seller">
           <div class="avatar">${esc((seller && seller.full_name ? seller.full_name : "ب").trim().charAt(0))}</div>
-          <div><b>${esc((seller && seller.full_name) || "بائع")}</b><span>${seller ? `${num(seller.listings_count)} إعلان • عضو منذ ${new Date(seller.created_at).toLocaleDateString("ar-EG", { month: "long", year: "numeric" })}` : ""}</span></div>
-        </div>
-        <div class="phone-reveal">
-          <div id="phone-box"><button class="btn btn--amber btn--block" id="reveal">📞 إظهار رقم الموبايل</button></div>
-          <div class="detail-side-actions">
-            <button class="btn btn--block ${isFav ? "" : "btn--ghost"}" id="fav-toggle">${isFav ? "❤️ في المفضلة" : "🤍 أضف للمفضلة"}</button>
-            <button class="btn btn--ghost btn--block" id="report-btn">⚠️ بلّغ عن الإعلان</button>
+          <div class="seller__info">
+            <b>${esc((seller && (seller.shop_name || seller.full_name)) || "بائع")} ${merchant ? `<span class="tag tag--merchant">متجر موثّق</span>` : ""}</b>
+            <span>${seller ? `${num(seller.listings_count)} إعلان • عضو منذ ${new Date(seller.created_at).toLocaleDateString("ar-EG", { month: "long", year: "numeric" })}` : ""}</span>
+            ${merchant ? `<a class="seller__shop" href="#/shop/${esc(l.user_id)}">زيارة المتجر ←</a>` : ""}
           </div>
-          ${mine ? `<a class="btn btn--primary btn--block" style="margin-top:8px" href="#/edit/${l.id}">✏️ تعديل الإعلان</a>` : ""}
+        </div>
+        <div class="map-hint"><svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="10" r="2.4" stroke="currentColor" stroke-width="1.8"/></svg><span>${esc(l.governorate)}${l.city ? " — " + esc(l.city) : ""}</span></div>
+        <div class="phone-reveal">
+          <div id="phone-box"><button class="btn btn--amber btn--block" id="reveal">إظهار رقم الموبايل</button></div>
+          <div class="detail-side-actions">
+            <button class="btn btn--block ${isFav ? "" : "btn--ghost"}" id="fav-toggle">${isFav ? "في المفضلة" : "أضف للمفضلة"}</button>
+            <button class="btn btn--ghost btn--block" id="report-btn">بلّغ عن الإعلان</button>
+          </div>
+          ${mine ? `<a class="btn btn--primary btn--block" style="margin-top:8px" href="#/edit/${l.id}">تعديل الإعلان</a>` : ""}
         </div>
       </aside>
     </div>
+  </div>
+  <div class="sticky-contact">
+    <div class="sticky-contact__price">${money(l.price, l.is_negotiable)}</div>
+    <button class="btn btn--amber" id="reveal-mobile">اتصل بالبائع</button>
   </div>`;
-  $$(".gallery__thumbs button").forEach((b) => b.onclick = () => {
-    $("#main-img").src = b.dataset.src;
-    $$(".gallery__thumbs button").forEach((x) => x.classList.remove("is-active"));
-    b.classList.add("is-active");
-  });
-  $("#reveal").onclick = async () => {
+
+  let idx = 0;
+  const show = (i) => {
+    idx = (i + images.length) % images.length;
+    $("#main-img").src = images[idx];
+    const counter = $("#img-idx"); if (counter) counter.textContent = idx + 1;
+    $$(".gallery__thumbs button").forEach((x, xi) => x.classList.toggle("is-active", xi === idx));
+  };
+  $$(".gallery__thumbs button").forEach((b, i) => b.onclick = () => show(i));
+  const g = $("#gallery");
+  let tx = 0;
+  g.addEventListener("touchstart", (e) => { tx = e.touches[0].clientX; }, { passive: true });
+  g.addEventListener("touchend", (e) => {
+    const dx = e.changedTouches[0].clientX - tx;
+    if (Math.abs(dx) > 45) show(idx + (dx > 0 ? 1 : -1));
+  }, { passive: true });
+
+  const reveal = async () => {
     if (!state.user) { toast("سجل دخول الأول عشان تشوف رقم البائع", "err"); location.hash = "#/login"; return; }
     const { data, error } = await sb.rpc("reveal_phone", { p_listing_id: l.id });
     if (error) {
@@ -357,17 +490,24 @@ async function pageListing(id) {
       return;
     }
     if (!data) { toast("صاحب الإعلان ماحطش رقم تواصل", "err"); return; }
-    $("#phone-box").innerHTML = `<a class="phone-number" href="tel:${esc(data)}">${esc(data)}</a>
-      <a class="btn btn--block" style="margin-top:8px" href="https://wa.me/2${esc(String(data).replace(/\D/g, ""))}" target="_blank" rel="noopener">💬 واتساب</a>`;
+    const html = `<a class="phone-number" href="tel:${esc(data)}">${esc(data)}</a>
+      <a class="btn btn--block" style="margin-top:8px" href="https://wa.me/2${esc(String(data).replace(/\D/g, ""))}" target="_blank" rel="noopener">واتساب</a>`;
+    $("#phone-box").innerHTML = html;
+    const mob = $(".sticky-contact");
+    if (mob) mob.innerHTML = `<a class="btn btn--amber btn--block" href="tel:${esc(data)}">${esc(data)}</a>`;
   };
+  $("#reveal").onclick = reveal;
+  const rm = $("#reveal-mobile"); if (rm) rm.onclick = reveal;
+
   $("#fav-toggle").onclick = async () => {
     if (!state.user) { location.hash = "#/login"; return; }
     await toggleFav(l.id);
     const on = state.favs.has(Number(l.id));
-    $("#fav-toggle").textContent = on ? "❤️ في المفضلة" : "🤍 أضف للمفضلة";
+    $("#fav-toggle").textContent = on ? "في المفضلة" : "أضف للمفضلة";
     $("#fav-toggle").classList.toggle("btn--ghost", !on);
   };
   $("#report-btn").onclick = () => openReport(l.id);
+  bindFavButtons();
 }
 
 async function toggleFav(id) {
@@ -463,9 +603,13 @@ function pageLogin(next) {
         if (error) { toast(arErr(error.message), "err"); return; }
       }
       await afterAuth();
-      if (state.profile && state.profile.is_banned) {
+      const pr = state.profile;
+      const stillBanned = pr && (pr.is_banned || (pr.banned_until && new Date(pr.banned_until) > new Date()));
+      if (stillBanned) {
+        const until = pr.banned_until ? new Date(pr.banned_until) : null;
+        const left = until ? humanLeft(until) : "دائم";
         await sb.auth.signOut(); state.user = null; state.profile = null;
-        toast("حسابك محظور، تواصل مع الدعم", "err");
+        toast(`حسابك موقوف: ${pr.ban_reason || "مخالفة السياسة"} — ${until ? "باقي " + left : "حظر دائم"}`, "err");
         return;
       }
       if (!next && state.profile && state.profile.is_admin) { location.href = "/admin"; return; }
@@ -485,8 +629,8 @@ function arErr(m = "") {
 async function pagePost(editId) {
   if (!state.user) { location.hash = "#/login?next=post"; return; }
   await loadProfile();
-  if (state.profile && state.profile.is_banned) {
-    $("#app").innerHTML = `<div class="container"><section class="section">${emptyState("حسابك موقوف", "مش مسموح تنشر إعلانات دلوقتي. تواصل مع الدعم لو فيه مشكلة.")}</section></div>`;
+  if (state.profile && (state.profile.is_banned || (state.profile.banned_until && new Date(state.profile.banned_until) > new Date()))) {
+    $("#app").innerHTML = `<div class="container"><section class="section">${banNotice(state.profile)}</section></div>`;
     return;
   }
   let existing = null;
@@ -624,6 +768,169 @@ async function pagePost(editId) {
   };
 }
 
+/* ---------------- merchant ---------------- */
+async function pageMerchant() {
+  if (!state.user) { location.hash = "#/login?next=merchant"; return; }
+  await loadProfile();
+  const p = state.profile || {};
+  const { data: req } = await sb.from("merchant_requests").select("id,shop_name,status,admin_note,created_at").eq("user_id", state.user.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const app = $("#app");
+  const head = `<div class="section__head" style="margin-top:18px"><div><h2>حساب تاجر</h2><p>بِع بكميات أكبر ووصل لمشترين أكتر</p></div></div>`;
+
+  if (p.is_merchant) {
+    app.innerHTML = `<div class="container form-wrap">${head}
+      <div class="card-panel">
+        <div class="merchant-head"><div class="avatar">${esc((p.shop_name || p.full_name || "م").trim().charAt(0))}</div>
+          <div><b>${esc(p.shop_name || p.full_name || "")}</b><span>متجر معتمد منذ ${p.merchant_since ? new Date(p.merchant_since).toLocaleDateString("ar-EG", { month: "long", year: "numeric" }) : ""}</span></div>
+          <span class="tag tag--merchant">تاجر معتمد</span></div>
+        <ul class="perk-list">
+          <li>حد نشر أعلى: 20 إعلان كل 10 دقايق بدل 5.</li>
+          <li>صفحة متجر باسمك بتجمع كل إعلاناتك.</li>
+          <li>شارة "متجر موثّق" على كل إعلاناتك.</li>
+        </ul>
+        <a class="btn btn--primary" href="#/shop/${esc(state.user.id)}">افتح صفحة متجري</a>
+      </div></div>`;
+    return;
+  }
+
+  if (req && req.status === "pending") {
+    app.innerHTML = `<div class="container form-wrap">${head}
+      <div class="card-panel"><div class="notice notice--info"><b>طلبك تحت المراجعة</b>
+        <p>استلمنا طلب متجر باسم "${esc(req.shop_name)}" وهنراجعه ونجاوبك من خلال الموقع.</p></div>
+        <a class="btn" href="#/support">افتح تذكرة دعم</a></div></div>`;
+    return;
+  }
+
+  app.innerHTML = `<div class="container form-wrap">${head}
+    ${req && req.status === "rejected" ? `<div class="notice notice--danger"><b>الطلب السابق اترفض</b><p>${esc(req.admin_note || "مفيش سبب مكتوب")}</p><span class="notice__meta">تقدر تقدّم طلب جديد بعد تصحيح البيانات.</span></div>` : ""}
+    ${banNotice(p)}
+    <form class="card-panel" id="merchant-form">
+      <div class="field"><label>اسم المتجر *</label><input class="input" name="shop_name" maxlength="60" required placeholder="مثال: معرض النور للسيارات" value="${esc((req && req.shop_name) || "")}"></div>
+      <div class="row-2">
+        <div class="field"><label>رقم الموبايل *</label><input class="input" name="phone" inputmode="tel" maxlength="14" required placeholder="01xxxxxxxxx" value="${esc(p.phone || "")}"></div>
+        <div class="field"><label>القسم الأساسي</label><select class="select" name="category_id">${state.cats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></div>
+      </div>
+      <div class="field"><label>نبذة عن المتجر</label><textarea class="textarea" name="message" maxlength="600" placeholder="بتشتغل في إيه ومن إمتى..."></textarea></div>
+      <button class="btn btn--primary btn--block" type="submit">ابعت طلب التاجر</button>
+      <p class="hint" style="text-align:center;margin-top:10px">الطلب بيراجعه فريق سوقنا قبل التفعيل.</p>
+    </form></div>`;
+  $("#merchant-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const btn = f.querySelector("button[type=submit]");
+    btn.disabled = true;
+    const { error } = await sb.rpc("request_merchant", {
+      p_shop_name: f.shop_name.value.trim(),
+      p_phone: f.phone.value.trim(),
+      p_category_id: Number(f.category_id.value),
+      p_message: f.message.value.trim()
+    });
+    btn.disabled = false;
+    if (error) { toast(error.message || "مش قادرين نبعت الطلب", "err"); return; }
+    toast("طلبك اتبعت وهيتراجع قريب ✅", "ok");
+    pageMerchant();
+  };
+}
+
+async function pageShop(userId) {
+  const app = $("#app");
+  app.innerHTML = `<div class="container"><section class="section">${gridSkeleton(6)}</section></div>`;
+  const { data: seller } = await sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since").eq("id", userId).maybeSingle();
+  if (!seller) { app.innerHTML = `<div class="container">${emptyState("المتجر مش موجود", "يمكن الحساب اتشال.", `<a class="btn" href="#/">الرئيسية</a>`)}</div>`; return; }
+  const { rows, count } = await queryListings({ userId, limit: 48 });
+  app.innerHTML = `<div class="container">
+    <div class="shop-head">
+      <div class="avatar avatar--lg">${esc((seller.shop_name || seller.full_name || "م").trim().charAt(0))}</div>
+      <div class="shop-head__info">
+        <h1>${esc(seller.shop_name || seller.full_name || "متجر")} ${seller.is_merchant ? `<span class="tag tag--merchant">متجر موثّق</span>` : ""}</h1>
+        <p>${num(count)} إعلان • عضو منذ ${new Date(seller.created_at).toLocaleDateString("ar-EG", { month: "long", year: "numeric" })}${seller.governorate ? " • " + esc(seller.governorate) : ""}</p>
+      </div>
+    </div>
+    <section class="section"><div class="section__head"><div><h2>إعلانات المتجر</h2></div></div>
+      ${rows.length ? `<div class="grid">${rows.map(cardHTML).join("")}</div>` : emptyState("مفيش إعلانات منشورة", "المتجر ده مفيش عنده إعلانات متاحة دلوقتي.")}
+    </section></div>`;
+  bindFavButtons();
+}
+
+/* ---------------- support tickets ---------------- */
+const TICKET_CATS = [["account", "الحساب"], ["listing", "إعلان"], ["payment", "دفع"], ["merchant", "متجر"], ["bug", "مشكلة تقنية"], ["other", "حاجة تانية"]];
+const TICKET_STATUS = { open: "مفتوحة", answered: "فيه رد", closed: "مقفولة" };
+
+async function pageSupport() {
+  if (!state.user) { location.hash = "#/login?next=support"; return; }
+  const app = $("#app");
+  app.innerHTML = `<div class="container"><section class="section">
+    <div class="section__head"><div><h2>الدعم والمساعدة</h2><p>ابعتلنا مشكلتك وهنرد عليك هنا في الموقع</p></div><button class="btn btn--primary btn--sm" id="new-ticket">تذكرة جديدة</button></div>
+    <div id="ticket-list"><div class="sk" style="height:90px"></div></div>
+  </section></div>`;
+  const { data } = await sb.from("tickets").select("id,subject,category,status,priority,created_at,updated_at").order("updated_at", { ascending: false }).limit(50);
+  const rows = data || [];
+  $("#ticket-list").innerHTML = rows.length ? `<div class="ticket-list">${rows.map((t) => `
+    <a class="ticket-row" href="#/support/${t.id}">
+      <div class="ticket-row__main"><b>${esc(t.subject)}</b><span>${esc((TICKET_CATS.find(([k]) => k === t.category) || [, "عام"])[1])} • ${esc(timeAgo(t.updated_at))}</span></div>
+      <span class="pill pill--${t.status === "answered" ? "ok" : t.status === "closed" ? "" : "warn"}">${esc(TICKET_STATUS[t.status] || t.status)}</span>
+    </a>`).join("")}</div>`
+    : emptyState("مفيش تذاكر", "لو عندك مشكلة أو سؤال، افتح تذكرة وفريق الدعم هيرد عليك.");
+  $("#new-ticket").onclick = () => {
+    const m = modal(`<h3>تذكرة جديدة</h3>
+      <div class="field"><label>الموضوع</label><input class="input" id="t-subject" maxlength="120" placeholder="اكتب الموضوع في سطر"></div>
+      <div class="row-2">
+        <div class="field"><label>النوع</label><select class="select" id="t-cat">${TICKET_CATS.map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
+        <div class="field"><label>الأهمية</label><select class="select" id="t-prio"><option value="normal">عادي</option><option value="high">مهم</option><option value="urgent">عاجل</option></select></div>
+      </div>
+      <div class="field"><label>التفاصيل</label><textarea class="textarea" id="t-body" maxlength="4000" placeholder="اشرح المشكلة بالتفصيل..."></textarea></div>
+      <div class="modal-actions"><button class="btn" id="t-cancel">إلغاء</button><button class="btn btn--primary" id="t-send">ابعت</button></div>`);
+    m.querySelector("#t-cancel").onclick = closeModal;
+    m.querySelector("#t-send").onclick = async () => {
+      const { data: id, error } = await sb.rpc("create_ticket", {
+        p_subject: m.querySelector("#t-subject").value.trim(),
+        p_category: m.querySelector("#t-cat").value,
+        p_body: m.querySelector("#t-body").value.trim(),
+        p_priority: m.querySelector("#t-prio").value
+      });
+      if (error) { toast(error.message || "مش قادرين نبعت التذكرة", "err"); return; }
+      closeModal(); toast("تم فتح التذكرة ✅", "ok");
+      location.hash = `#/support/${id}`;
+    };
+  };
+}
+
+async function pageTicket(id) {
+  if (!state.user) { location.hash = "#/login?next=support"; return; }
+  const app = $("#app");
+  const { data: t } = await sb.from("tickets").select("id,user_id,subject,category,status,priority,created_at,updated_at").eq("id", id).maybeSingle();
+  if (!t) { app.innerHTML = `<div class="container">${emptyState("التذكرة مش موجودة", "يمكن الرابط غلط.", `<a class="btn" href="#/support">كل التذاكر</a>`)}</div>`; return; }
+  const { data: msgs } = await sb.from("ticket_messages").select("id,body,is_admin,created_at,author_id").eq("ticket_id", id).order("created_at");
+  app.innerHTML = `<div class="container form-wrap">
+    <a href="#/support" class="link-more" style="margin-bottom:10px;display:inline-block">← كل التذاكر</a>
+    <div class="section__head"><div><h2>${esc(t.subject)}</h2><p>${esc((TICKET_CATS.find(([k]) => k === t.category) || [, "عام"])[1])} • ${esc(timeAgo(t.created_at))}</p></div>
+      <span class="pill pill--${t.status === "answered" ? "ok" : t.status === "closed" ? "" : "warn"}">${esc(TICKET_STATUS[t.status] || t.status)}</span></div>
+    <div class="thread">${(msgs || []).map((m) => `<div class="msg ${m.is_admin ? "msg--admin" : "msg--me"}">
+        <div class="msg__meta">${m.is_admin ? "فريق سوقنا" : "انت"} • ${esc(timeAgo(m.created_at))}</div>
+        <div class="msg__body">${esc(m.body)}</div></div>`).join("")}</div>
+    ${t.status === "closed" ? `<div class="notice notice--info"><b>التذكرة مقفولة</b><p>لو المشكلة لسه موجودة افتح تذكرة جديدة.</p></div>` : `
+    <form class="card-panel" id="reply-form" style="margin-top:14px">
+      <div class="field"><label>ردك</label><textarea class="textarea" name="body" maxlength="4000" placeholder="اكتب ردك..." required></textarea></div>
+      <div class="detail-side-actions"><button class="btn btn--primary" type="submit">ابعت الرد</button><button class="btn btn--ghost" type="button" id="close-ticket">اقفل التذكرة</button></div>
+    </form>`}
+  </div>`;
+  const rf = $("#reply-form");
+  if (rf) rf.onsubmit = async (e) => {
+    e.preventDefault();
+    const body = rf.body.value.trim();
+    if (body.length < 2) return;
+    const { error } = await sb.rpc("reply_ticket", { p_ticket_id: Number(id), p_body: body });
+    if (error) { toast(error.message || "مش قادرين نبعت الرد", "err"); return; }
+    pageTicket(id);
+  };
+  const ct = $("#close-ticket");
+  if (ct) ct.onclick = async () => {
+    const { error } = await sb.rpc("set_ticket_status", { p_ticket_id: Number(id), p_status: "closed" });
+    if (error) { toast(error.message || "مش قادرين نقفل التذكرة", "err"); return; }
+    toast("تم قفل التذكرة", "ok"); pageTicket(id);
+  };
+}
+
 /* ---------------- my listings / favourites / profile ---------------- */
 async function pageMy() {
   if (!state.user) { location.hash = "#/login"; return; }
@@ -727,6 +1034,9 @@ async function route() {
     if (seg[0] === "my") return await pageMy();
     if (seg[0] === "favourites") return await pageFavourites();
     if (seg[0] === "profile") return await pageProfile();
+    if (seg[0] === "merchant") return await pageMerchant();
+    if (seg[0] === "shop" && seg[1]) return await pageShop(seg[1]);
+    if (seg[0] === "support") return await (seg[1] ? pageTicket(seg[1]) : pageSupport());
     if (seg[0] === "login") return pageLogin(params.get("next"));
     $("#app").innerHTML = `<div class="container"><section class="section">${emptyState("الصفحة مش موجودة", "يمكن الرابط قديم أو فيه خطأ.", `<a class="btn btn--primary" href="#/">الرئيسية</a>`)}</section></div>`;
   } catch (err) {
