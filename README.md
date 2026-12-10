@@ -17,7 +17,7 @@ assets/js/app.js      منطق الموقع العام
 assets/js/admin.js    منطق لوحة التحكم
 supabase/schema.sql   الجداول + RLS + الفيوهات + Storage policies
 supabase/round2.sql   صلاحيات التجار والحظر وتذاكر الدعم
-supabase/seed.sql     الأقسام + الإعدادات + إعلانات تجريبية
+supabase/seed.sql     الأقسام والإعدادات الأساسية فقط
 vercel.json           headers أمنية + CSP
 ```
 
