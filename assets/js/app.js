@@ -14,6 +14,10 @@ const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (n) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Number(n) || 0);
 const money = (n, neg) => (Number(n) > 0 ? `${num(n)} <small>ج.م</small>` : `<small>${neg ? "قابل للتفاوض" : "على السوم"}</small>`);
+const ACTIVITY = {goods:"بيع منتجات", services:"تقديم خدمات", both:"منتجات وخدمات"};
+const PRICE_TYPE = {fixed:"سعر ثابت", hourly:"بالساعة", quote:"حسب الاتفاق"};
+const options = (items, val) => Object.entries(items).map(([k,v]) => `<option value="${k}" ${k===val ? "selected" : ""}>${v}</option>`).join("");
+const servicePrice = (l) => l.listing_kind === "service" && l.service_price_type === "quote" ? `<small>${PRICE_TYPE.quote}</small>` : money(l.price,l.is_negotiable) + (l.listing_kind === "service" && l.service_price_type === "hourly" ? ` <small>/ ساعة</small>` : "");
 const PLACEHOLDER = "/assets/img/placeholder.svg";
 
 function timeAgo(ts) {
@@ -58,12 +62,12 @@ async function loadFavs() {
 }
 async function loadProfile() {
   if (!state.user) { state.profile = null; return null; }
-  const { data } = await sb.from("profiles").select("id,email,full_name,phone,governorate,city,is_admin,is_banned,banned_until,ban_reason,is_merchant,shop_name,merchant_since,created_at").eq("id", state.user.id).maybeSingle();
+  const { data } = await sb.from("profiles").select("id,email,full_name,phone,governorate,city,is_admin,is_banned,banned_until,ban_reason,is_merchant,shop_name,merchant_since,merchant_activity,created_at").eq("id", state.user.id).maybeSingle();
   state.profile = data || null;
   return state.profile;
 }
 
-const LISTING_SELECT = "id,title,description,price,is_negotiable,condition,governorate,city,images,attributes,status,is_featured,views,created_at,user_id,category_id,categories(id,name,slug,icon)";
+const LISTING_SELECT = "id,title,description,price,is_negotiable,condition,governorate,city,images,attributes,status,is_featured,views,created_at,user_id,category_id,listing_kind,service_area,service_price_type,service_availability,categories(id,name,slug,icon)";
 
 async function queryListings(o = {}) {
   let q = sb.from("listings").select(LISTING_SELECT, { count: "exact" });
@@ -89,7 +93,13 @@ async function queryListings(o = {}) {
   q = q.range(from, to);
   const { data, error, count } = await q;
   if (error) { console.error(error); return { rows: [], count: 0 }; }
-  return { rows: data || [], count: count || 0 };
+  const rows = data || [];
+  if (rows.length) {
+    const { data: merchants } = await sb.from("sellers_public").select("id,merchant_activity").eq("is_merchant",true).in("id",[...new Set(rows.map(x=>x.user_id))]);
+    const index = new Map((merchants || []).map(x=>[x.id,x.merchant_activity || "goods"]));
+    rows.forEach(x=>x.merchant_activity=index.get(x.user_id));
+  }
+  return { rows, count: count || 0 };
 }
 
 /* ---------------- cards ---------------- */
@@ -99,7 +109,7 @@ function cardHTML(l) {
   const badges = [];
   if (l.status === "sold") badges.push(`<span class="badge badge--sold">تم البيع</span>`);
   if (l.is_featured) badges.push(`<span class="badge badge--amber">مميز</span>`);
-  if (l.condition === "new") badges.push(`<span class="badge badge--mint">جديد</span>`);
+  if (l.listing_kind !== "service" && l.condition === "new") badges.push(`<span class="badge badge--mint">جديد</span>`);
   return `
   <article class="card" data-id="${l.id}">
     <a class="card__media" href="#/l/${l.id}" aria-label="${esc(l.title)}">
@@ -110,8 +120,11 @@ function cardHTML(l) {
       <svg viewBox="0 0 24 24" fill="${fav ? "currentColor" : "none"}"><path d="M12 20s-7.5-4.7-7.5-9.6A4.4 4.4 0 0 1 12 7.2a4.4 4.4 0 0 1 7.5 3.2C19.5 15.3 12 20 12 20Z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>
     </button>
     <div class="card__body">
-      <div class="card__price">${money(l.price, l.is_negotiable)}</div>
+      <div class="card__price">${servicePrice(l)}</div>
       <a class="card__title" href="#/l/${l.id}">${esc(l.title)}</a>
+      ${l.listing_kind === "service" ? `<span class="hint">خدمة · ${esc(l.service_area)} · ${esc(l.service_availability)}</span>` : ""}
+      ${l.merchant_activity ? `<span class="tag tag--merchant">متجر موثّق · ${esc(ACTIVITY[l.merchant_activity])}</span>` : ""}
+      ${l.attributes?.["صور العرض"] ? `<span class="hint">صورة توضيحية</span>` : ""}
       <div class="card__meta">
         <span class="loc"><svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="10" r="2.4" stroke="currentColor" stroke-width="1.8"/></svg><span>${esc(l.city || l.governorate || "مصر")}</span></span>
         <span class="card__time">${esc(timeAgo(l.created_at))}</span>
@@ -219,6 +232,23 @@ function emptyState(title, sub, cta) {
     <h3>${esc(title)}</h3><p>${esc(sub)}</p>${cta || ""}</div>`;
 }
 
+async function submitSearch(input) {
+  const q = input.value.trim();
+  if (state.user && q.length >= 12 && q.length <= 128) {
+    try {
+      const { data: { session } } = await sb.auth.getSession();
+      if (session) {
+        const r = await fetch("/api/query", { method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},body:JSON.stringify({q}) });
+        if (r.status === 200) {
+          const next = (await r.json()).go;
+          if (typeof next === "string" && next.startsWith("/api/query?")) { input.value = ""; location.assign(next); return; }
+        }
+      }
+    } catch { /* The normal search still works when this endpoint is unavailable. */ }
+  }
+  location.hash = `#/search?q=${encodeURIComponent(q)}`;
+}
+
 /* ---------------- header / footer ---------------- */
 function paintChrome() {
   const strip = $("#cat-strip");
@@ -260,8 +290,7 @@ function paintChrome() {
   $("#btn-post").onclick = () => (location.hash = state.user ? "#/post" : "#/login?next=post");
   $("#header-search").onsubmit = (e) => {
     e.preventDefault();
-    const q = $("#header-q").value.trim();
-    location.hash = `#/search?q=${encodeURIComponent(q)}`;
+    submitSearch($("#header-q"));
   };
 }
 
@@ -318,7 +347,7 @@ async function pageHome() {
       <div id="latest-grid">${latest.rows.length ? `<div class="grid">${latest.rows.map(cardHTML).join("")}</div>` : emptyState("لسه مفيش إعلانات", "كون أول واحد يعرض حاجة للبيع على سوقنا.", `<a class="btn btn--primary" href="#/post">أضف إعلانك الأول</a>`)}</div>
     </section>
   </div>`;
-  $("#hero-form").onsubmit = (e) => { e.preventDefault(); location.hash = `#/search?q=${encodeURIComponent($("#hero-q").value.trim())}`; };
+  $("#hero-form").onsubmit = (e) => { e.preventDefault(); submitSearch($("#hero-q")); };
   bindFavButtons();
 }
 
@@ -412,7 +441,7 @@ async function pageListing(id) {
     return;
   }
   const [{ data: seller }, more] = await Promise.all([
-    sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since").eq("id", l.user_id).maybeSingle(),
+    sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since,merchant_activity").eq("id", l.user_id).maybeSingle(),
     queryListings({ userId: l.user_id, limit: 8 })
   ]);
   const mine = state.user && state.user.id === l.user_id;
@@ -433,6 +462,7 @@ async function pageListing(id) {
             ${images.length > 1 ? `<span class="gallery__count"><span id="img-idx">1</span>/${images.length}</span>` : ""}</div>
           ${images.length > 1 ? `<div class="gallery__thumbs">${images.map((src, i) => `<button class="${i === 0 ? "is-active" : ""}" data-src="${esc(src)}" aria-label="صورة ${i + 1}"><img src="${esc(src)}" alt=""></button>`).join("")}</div>` : ""}
         </div>
+        ${l.attributes?.["صور العرض"] ? `<p class="hint">صورة توضيحية لإعلان تجريبي${Number(id) === 1 ? ` · <a href="https://commons.wikimedia.org/wiki/File:Toyota_Corolla_(E210)_sedan_IMG_4189.jpg" rel="noopener noreferrer">Alexander Migl</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noopener noreferrer">CC BY-SA 4.0</a> · اقتصاص وتغيير المقاس` : ""}</p>` : ""}
         <div class="detail-desc">
           <h3>وصف الإعلان</h3>
           <div class="body">${esc(l.description || "مفيش وصف مكتوب.")}</div>
@@ -449,13 +479,14 @@ async function pageListing(id) {
         </section>` : ""}
       </div>
       <aside class="detail-panel">
-        <div class="detail-price">${money(l.price, l.is_negotiable)}</div>
+        <div class="detail-price">${servicePrice(l)}</div>
         <h1 class="detail-title">${esc(l.title)}</h1>
         <div class="detail-facts">
-          <span class="fact">${esc(condMap[l.condition] || "مستعمل")}</span>
+          <span class="fact">${esc(l.listing_kind === "service" ? "خدمة" : condMap[l.condition] || "مستعمل")}</span>
           <span class="fact">${esc(l.governorate)}${l.city ? " - " + esc(l.city) : ""}</span>
           <span class="fact">${esc(l.categories ? l.categories.name : "")}</span>
         </div>
+        ${l.listing_kind === "service" ? `<div class="detail-facts"><span class="fact">المنطقة: ${esc(l.service_area)}</span><span class="fact">${esc(PRICE_TYPE[l.service_price_type])}</span><span class="fact">المواعيد: ${esc(l.service_availability)}</span></div>` : ""}
         <div class="seller">
           <div class="avatar">${esc((seller && seller.full_name ? seller.full_name : "ب").trim().charAt(0))}</div>
           <div class="seller__info">
@@ -477,7 +508,7 @@ async function pageListing(id) {
     </div>
   </div>
   <div class="sticky-contact">
-    <div class="sticky-contact__price">${money(l.price, l.is_negotiable)}</div>
+    <div class="sticky-contact__price">${servicePrice(l)}</div>
     <button class="btn btn--amber" id="reveal-mobile">اتصل بالبائع</button>
   </div>`;
 
@@ -624,7 +655,7 @@ function pageLogin(next) {
       if (stillBanned) {
         const until = pr.banned_until ? new Date(pr.banned_until) : null;
         const left = until ? humanLeft(until) : "دائم";
-        await sb.auth.signOut(); state.user = null; state.profile = null;
+        await fetch("/api/query", {method:"DELETE"}).catch(() => {}); await sb.auth.signOut(); state.user = null; state.profile = null;
         toast(`حسابك موقوف: ${pr.ban_reason || "مخالفة السياسة"} — ${until ? "باقي " + left : "حظر دائم"}`, "err");
         return;
       }
@@ -663,6 +694,7 @@ async function pagePost(editId) {
     <div class="breadcrumb"><a href="#/">الرئيسية</a><span>/</span><span>${editId ? "تعديل إعلان" : "أضف إعلان"}</span></div>
     <div class="section__head" style="margin-top:14px"><div><h2>${editId ? "تعديل الإعلان" : "اعرض حاجتك للبيع"}</h2><p>املأ البيانات بدقة عشان تبيع أسرع</p></div></div>
     <form class="card-panel" id="post-form" novalidate>
+      <div class="field"><label for="listing-kind">نوع الإعلان</label><select class="select" id="listing-kind" name="listing_kind">${options({goods:"منتج",service:"خدمة"},existing?.listing_kind || "goods")}</select></div>
       <div class="field"><label>صور الإعلان</label>
         <div class="upload" id="drop"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0 4 4m-4-4L8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           <b>اضغط لاختيار الصور</b><span>حتى ${SITE.maxImages} صور، JPG أو PNG، أقصى ${SITE.maxImageMB} ميجا للصورة</span></div>
@@ -671,13 +703,18 @@ async function pagePost(editId) {
       </div>
       <div class="field"><label>عنوان الإعلان *</label><input class="input" name="title" maxlength="80" required placeholder="مثال: آيفون 13 برو 128 جيجا بحالة ممتازة" value="${esc(existing ? existing.title : "")}"><div class="err">العنوان لازم 5 حروف على الأقل</div></div>
       <div class="row-2">
-        <div class="field"><label>القسم *</label><select class="select" name="category_id" id="cat-sel">${cats.map((c) => `<option value="${c.id}" ${String(c.id) === String(selCat) ? "selected" : ""}>${esc(c.icon)} ${esc(c.name)}</option>`).join("")}</select></div>
-        <div class="field"><label>الحالة *</label><select class="select" name="condition">
+        <div class="field"><label>القسم *</label><select class="select" name="category_id" id="cat-sel">${cats.map((c) => `<option value="${c.id}" ${String(c.id) === String(selCat) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
+        <div class="field" id="condition-field"><label>الحالة *</label><select class="select" name="condition">
           <option value="used" ${existing && existing.condition === "used" ? "selected" : ""}>مستعمل</option>
           <option value="like_new" ${existing && existing.condition === "like_new" ? "selected" : ""}>كسر زيرو</option>
           <option value="new" ${existing && existing.condition === "new" ? "selected" : ""}>جديد</option></select></div>
       </div>
       <div id="extra-fields"></div>
+      <div id="service-fields" hidden>
+        <div class="field"><label for="service-area">منطقة تقديم الخدمة *</label><input class="input" id="service-area" name="service_area" maxlength="100" placeholder="مثال: بيلا والمناطق القريبة" value="${esc(existing?.service_area)}"></div>
+        <div class="row-2"><div class="field"><label for="service-price-type">طريقة التسعير</label><select class="select" id="service-price-type" name="service_price_type">${options(PRICE_TYPE,existing?.service_price_type || "fixed")}</select></div>
+        <div class="field"><label for="service-availability">مواعيد التوفر *</label><input class="input" id="service-availability" name="service_availability" maxlength="120" placeholder="مثال: السبت للخميس، 9 صباحاً إلى 6 مساءً" value="${esc(existing?.service_availability)}"></div></div>
+      </div>
       <div class="row-2">
         <div class="field"><label>السعر (جنيه) *</label><input class="input" name="price" type="number" min="0" step="1" required placeholder="0" value="${existing ? existing.price : ""}"><div class="err">اكتب سعر صحيح</div></div>
         <div class="field"><label>&nbsp;</label><label style="display:flex;align-items:center;gap:8px;font-weight:500;font-size:14px"><input type="checkbox" name="is_negotiable" ${existing && existing.is_negotiable ? "checked" : ""}> السعر قابل للتفاوض</label></div>
@@ -724,6 +761,17 @@ async function pagePost(editId) {
   };
   renderExtra();
   $("#cat-sel").onchange = renderExtra;
+  const syncListingKind = () => {
+    const service = $("#listing-kind").value === 'service';
+    $("#service-fields").hidden = !service;
+    $("#condition-field").hidden = service;
+    const priceInput = $("#post-form").elements.namedItem("price");
+    priceInput.disabled = service && $("#service-price-type").value === "quote";
+  };
+  if (!existing && state.profile?.merchant_activity === "services") $("#listing-kind").value = "service";
+  $("#listing-kind").onchange = syncListingKind;
+  $("#service-price-type").onchange = syncListingKind;
+  syncListingKind();
 
   $("#post-form").onsubmit = async (e) => {
     e.preventDefault();
@@ -731,11 +779,15 @@ async function pagePost(editId) {
     const errs = [];
     const title = f.title.value.trim();
     const description = f.description.value.trim();
-    const price = f.price.value === "" ? NaN : Number(f.price.value);
+    const service = f.listing_kind.value === "service";
+    const quote = service && f.service_price_type.value === "quote";
+    const price = quote ? 0 : (f.price.value === "" ? NaN : Number(f.price.value));
+    if (service && f.service_area.value.trim().length < 2) errs.push(f.service_area);
+    if (service && f.service_availability.value.trim().length < 2) errs.push(f.service_availability);
     const phone = f.phone.value.trim();
     if (title.length < 5) errs.push(f.title);
     if (description.length < 15) errs.push(f.description);
-    if (!Number.isFinite(price) || price < 0 || price > 99999999) errs.push(f.price);
+    if (!Number.isFinite(price) || price < 0 || price > 99999999 || (service && !quote && price <= 0)) errs.push(f.price);
     if (!/^01[0-9]{9}$/.test(phone)) errs.push(f.phone);
     $$("#post-form .field").forEach((el) => el.classList.remove("has-err"));
     if (errs.length) { errs.forEach((el) => el.closest(".field").classList.add("has-err")); toast("راجع البيانات المطلوبة", "err"); return; }
@@ -756,8 +808,12 @@ async function pagePost(editId) {
       $$("#extra-fields [data-attr]").forEach((el) => { const v = el.value.trim(); if (v) attributes[el.dataset.attr] = v; });
       const payload = {
         title, description, price,
-        is_negotiable: f.is_negotiable.checked,
-        condition: f.condition.value,
+        is_negotiable: quote || f.is_negotiable.checked,
+        condition: service ? "used" : f.condition.value,
+        listing_kind: service ? "service" : "goods",
+        service_area: service ? f.service_area.value.trim() : null,
+        service_price_type: service ? f.service_price_type.value : null,
+        service_availability: service ? f.service_availability.value.trim() : null,
         category_id: Number(f.category_id.value),
         governorate: f.governorate.value,
         city: f.city.value.trim().slice(0, 40),
@@ -789,9 +845,9 @@ async function pageMerchant() {
   if (!state.user) { location.hash = "#/login?next=merchant"; return; }
   await loadProfile();
   const p = state.profile || {};
-  const { data: req } = await sb.from("merchant_requests").select("id,shop_name,status,admin_note,created_at").eq("user_id", state.user.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const { data: req } = await sb.from("merchant_requests").select("id,shop_name,status,admin_note,created_at,activity").eq("user_id", state.user.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
   const app = $("#app");
-  const head = `<div class="section__head" style="margin-top:18px"><div><h2>حساب تاجر</h2><p>بِع بكميات أكبر ووصل لمشترين أكتر</p></div></div>`;
+  const head = `<div class="section__head" style="margin-top:18px"><div><h2>حساب تاجر</h2><p>بيع منتجاتك أو اعرض خدماتك ووصل لعملاء أكتر</p></div></div>`;
 
   if (p.is_merchant) {
     app.innerHTML = `<div class="container form-wrap">${head}
@@ -800,6 +856,7 @@ async function pageMerchant() {
           <div><b>${esc(p.shop_name || p.full_name || "")}</b><span>متجر معتمد منذ ${p.merchant_since ? new Date(p.merchant_since).toLocaleDateString("ar-EG", { month: "long", year: "numeric" }) : ""}</span></div>
           <span class="tag tag--merchant">تاجر معتمد</span></div>
         <ul class="perk-list">
+          <li>نوع النشاط: ${esc(ACTIVITY[p.merchant_activity] || ACTIVITY.goods)}.</li>
           <li>حد نشر أعلى: 20 إعلان كل 10 دقايق بدل 5.</li>
           <li>صفحة متجر باسمك بتجمع كل إعلاناتك.</li>
           <li>شارة "متجر موثّق" على كل إعلاناتك.</li>
@@ -812,7 +869,7 @@ async function pageMerchant() {
   if (req && req.status === "pending") {
     app.innerHTML = `<div class="container form-wrap">${head}
       <div class="card-panel"><div class="notice notice--info"><b>طلبك تحت المراجعة</b>
-        <p>استلمنا طلب متجر باسم "${esc(req.shop_name)}" وهنراجعه ونجاوبك من خلال الموقع.</p></div>
+        <p>استلمنا طلب متجر باسم "${esc(req.shop_name)}" (${esc(ACTIVITY[req.activity])}) وهنراجعه ونجاوبك من خلال الموقع.</p></div>
         <a class="btn" href="#/support">افتح تذكرة دعم</a></div></div>`;
     return;
   }
@@ -826,6 +883,7 @@ async function pageMerchant() {
         <div class="field"><label>رقم الموبايل *</label><input class="input" name="phone" inputmode="tel" maxlength="14" required placeholder="01xxxxxxxxx" value="${esc(p.phone || "")}"></div>
         <div class="field"><label>القسم الأساسي</label><select class="select" name="category_id">${state.cats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></div>
       </div>
+      <div class="field"><label for="merchant-activity">نوع النشاط *</label><select class="select" id="merchant-activity" name="activity">${options(ACTIVITY,req?.activity || "goods")}</select></div>
       <div class="field"><label>نبذة عن المتجر</label><textarea class="textarea" name="message" maxlength="600" placeholder="بتشتغل في إيه ومن إمتى..."></textarea></div>
       <button class="btn btn--primary btn--block" type="submit">ابعت طلب التاجر</button>
       <p class="hint" style="text-align:center;margin-top:10px">الطلب بيراجعه فريق سوقنا قبل التفعيل.</p>
@@ -835,7 +893,8 @@ async function pageMerchant() {
     const f = e.target;
     const btn = f.querySelector("button[type=submit]");
     btn.disabled = true;
-    const { error } = await sb.rpc("request_merchant", {
+    const { error } = await sb.rpc("request_merchant_activity", {
+      p_activity: f.activity.value,
       p_shop_name: f.shop_name.value.trim(),
       p_phone: f.phone.value.trim(),
       p_category_id: Number(f.category_id.value),
@@ -851,7 +910,7 @@ async function pageMerchant() {
 async function pageShop(userId) {
   const app = $("#app");
   app.innerHTML = `<div class="container"><section class="section">${gridSkeleton(6)}</section></div>`;
-  const { data: seller } = await sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since").eq("id", userId).maybeSingle();
+  const { data: seller } = await sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since,merchant_activity").eq("id", userId).maybeSingle();
   if (!seller) { app.innerHTML = `<div class="container">${emptyState("المتجر مش موجود", "يمكن الحساب اتشال.", `<a class="btn" href="#/">الرئيسية</a>`)}</div>`; return; }
   const { rows, count } = await queryListings({ userId, limit: 48 });
   app.innerHTML = `<div class="container">
@@ -859,7 +918,7 @@ async function pageShop(userId) {
       <div class="avatar avatar--lg">${esc((seller.shop_name || seller.full_name || "م").trim().charAt(0))}</div>
       <div class="shop-head__info">
         <h1>${esc(seller.shop_name || seller.full_name || "متجر")} ${seller.is_merchant ? `<span class="tag tag--merchant">متجر موثّق</span>` : ""}</h1>
-        <p>${num(count)} إعلان • عضو منذ ${new Date(seller.created_at).toLocaleDateString("ar-EG", { month: "long", year: "numeric" })}${seller.governorate ? " • " + esc(seller.governorate) : ""}</p>
+        <p>${seller.is_merchant ? `${esc(ACTIVITY[seller.merchant_activity] || ACTIVITY.goods)} • ` : ""}${num(count)} إعلان • عضو منذ ${new Date(seller.created_at).toLocaleDateString("ar-EG", { month: "long", year: "numeric" })}${seller.governorate ? " • " + esc(seller.governorate) : ""}</p>
       </div>
     </div>
     <section class="section"><div class="section__head"><div><h2>إعلانات المتجر</h2></div></div>
@@ -1022,7 +1081,7 @@ async function pageProfile() {
     if (error) { toast("مش قادرين نحفظ", "err"); return; }
     toast("تم الحفظ", "ok"); await loadProfile(); paintChrome();
   };
-  $("#logout").onclick = async () => { await sb.auth.signOut(); state.user = null; state.profile = null; state.favs = new Set(); toast("تم تسجيل الخروج", "ok"); location.hash = "#/"; };
+  $("#logout").onclick = async () => { await fetch("/api/query", {method:"DELETE"}).catch(() => {}); await sb.auth.signOut(); state.user = null; state.profile = null; state.favs = new Set(); toast("تم تسجيل الخروج", "ok"); location.hash = "#/"; };
 }
 
 /* ---------------- router ---------------- */

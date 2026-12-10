@@ -67,7 +67,7 @@ async function boot() {
   if (!prof || !prof.is_admin) return deny("الصفحة دي للإدارة بس", `<a class="btn" href="/">رجوع للموقع</a>`);
   if (prof.is_banned) return deny("حسابك موقوف", `<a class="btn" href="/">رجوع للموقع</a>`);
   state.profile = prof;
-  $("#logout").onclick = async () => { await sb.auth.signOut(); location.href = "/"; };
+  $("#logout").onclick = async () => { await fetch("/api/query",{method:"DELETE"}).catch(()=>{}); await sb.auth.signOut(); location.href = "/"; };
   $("#menu-btn").onclick = () => $("#side").classList.toggle("is-open");
   window.addEventListener("hashchange", route);
   await loadCats();
@@ -171,13 +171,13 @@ async function pageMerchants(params) {
     <div class="tabs">${[["pending", "مستنية"], ["approved", "مقبولة"], ["rejected", "مرفوضة"], ["all", "الكل"]].map(([k, v]) => `<button data-st="${k}" class="${k === status ? "is-active" : ""}">${v}</button>`).join("")}</div>
     <div class="panel"><div class="table-wrap" id="mtable"><div class="panel__body"><div class="sk" style="height:110px"></div></div></div></div>`;
   $$(".tabs button").forEach((b) => b.onclick = () => (location.hash = `#/merchants?status=${b.dataset.st}`));
-  let query = sb.from("merchant_requests").select("id,shop_name,phone,message,status,admin_note,created_at,reviewed_at,category_id,profiles!merchant_requests_user_id_fkey(id,full_name,email,is_merchant)", { count: "exact" });
+  let query = sb.from("merchant_requests").select("id,shop_name,phone,message,activity,status,admin_note,created_at,reviewed_at,category_id,profiles!merchant_requests_user_id_fkey(id,full_name,email,is_merchant)", { count: "exact" });
   if (status !== "all") query = query.eq("status", status);
   const { data } = await query.order("created_at", { ascending: false }).limit(100);
   const rows = data || [];
   $("#mtable").innerHTML = rows.length ? `<table><thead><tr><th>المتجر</th><th>صاحب الحساب</th><th>الموبايل</th><th>الحالة</th><th>التاريخ</th><th>إجراءات</th></tr></thead><tbody>
     ${rows.map((r) => `<tr>
-      <td><b>${esc(r.shop_name)}</b>${r.message ? `<div style="font-size:11.5px;color:#6b7a74;max-width:240px">${esc(r.message)}</div>` : ""}</td>
+      <td><b>${esc(r.shop_name)}</b><div class="hint">${esc(({goods:"بيع منتجات",services:"تقديم خدمات",both:"منتجات وخدمات"})[r.activity] || "بيع منتجات")}</div>${r.message ? `<div style="font-size:11.5px;color:#6b7a74;max-width:240px">${esc(r.message)}</div>` : ""}</td>
       <td><a href="#/user/${esc(r.profiles ? r.profiles.id : "")}">${esc((r.profiles && (r.profiles.full_name || r.profiles.email)) || "—")}</a>${r.profiles && r.profiles.is_merchant ? ' <span class="pill pill--ok">تاجر</span>' : ""}</td>
       <td class="nowrap" style="direction:ltr;text-align:right">${esc(r.phone)}</td>
       <td><span class="pill ${r.status === "approved" ? "pill--ok" : r.status === "rejected" ? "pill--warn" : ""}">${r.status === "approved" ? "مقبول" : r.status === "rejected" ? "مرفوض" : "مستني"}</span>${r.admin_note ? `<div style="font-size:11px;color:#6b7a74">${esc(r.admin_note)}</div>` : ""}</td>
@@ -495,7 +495,7 @@ async function pageUser(id) {
     <div class="actions">${u.is_admin ? `<button class="btn btn--sm" id="rmadm">إلغاء صلاحية الأدمن</button>` : `<button class="btn btn--sm" id="mkadm">ترقية لأدمن</button>`}${u.is_merchant ? `<button class="btn btn--sm" id="rmmerch">إلغاء صفة التاجر</button>` : `<button class="btn btn--sm" id="mkmerch">اعتماد كتاجر</button>`}${banState(u).active ? `<button class="btn btn--sm" id="ub">فك الحظر</button>` : `<button class="btn btn--sm btn--danger" id="bn">حظر الحساب</button>`}</div></div>
     <div class="stat-grid">
       <div class="stat"><span>الإعلانات</span><b>${num(count)}</b><i>إجمالي</i></div>
-      <div class="stat"><span>الحالة</span><b style="font-size:18px">${banState(u).active ? banState(u).label : "نشط"}</b><i>${esc(banState(u).active ? (u.ban_reason || "") + " • باقي " + banState(u).left : (u.is_merchant ? "تاجر معتمد" : "مستخدم عادي"))}</i></div>
+      <div class="stat"><span>الحالة</span><b style="font-size:18px">${banState(u).active ? banState(u).label : "نشط"}</b><i>${esc(banState(u).active ? (u.ban_reason || "") + " • باقي " + banState(u).left : (u.is_merchant ? `تاجر معتمد · ${({goods:"منتجات",services:"خدمات",both:"منتجات وخدمات"})[u.merchant_activity] || "منتجات"}` : "مستخدم عادي"))}</i></div>
       <div class="stat"><span>الموبايل</span><b style="font-size:18px;direction:ltr;text-align:right">${esc(u.phone || "—")}</b><i>${esc(u.governorate || "")}</i></div>
       <div class="stat"><span>عضو منذ</span><b style="font-size:16px">${new Date(u.created_at).toLocaleDateString("ar-EG", { day: "numeric", month: "long", year: "numeric" })}</b><i>${u.is_admin ? "مسؤول" : "مستخدم عادي"}</i></div>
     </div>

@@ -24,7 +24,8 @@ vercel.json           headers أمنية + CSP
 ## Setup
 1. شغّل `supabase/schema.sql` في SQL editor.
 2. شغّل `supabase/round2.sql` بعده.
-3. شغّل `supabase/seed.sql` (بعد إنشاء مستخدمي العرض).
+3. شغّل `supabase/merchant_activity.sql`.
+4. شغّل `supabase/seed.sql` (بعد إنشاء مستخدمي العرض).
 3. حدّث `assets/js/config.js` بـ URL و anon key.
 4. Deploy على Vercel.
 
