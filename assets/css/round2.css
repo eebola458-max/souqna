@@ -186,3 +186,14 @@
   .trend__day{display:none}
   .msg{max-width:100%}
 }
+
+/* ---------- round 2 fixes ---------- */
+.cat-card{padding:0 !important;border:0 !important;display:block !important;text-align:start}
+.cat-card__media{width:100%}
+.cat-card__media img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.hero__inner>*{min-width:0}
+.hero__copy{min-width:0}
+.hero p.sub{max-width:100%}
+.hero-search{max-width:100%}
+.hero-search input{min-width:0;width:100%}
+@media (max-width:900px){.hero{overflow:hidden}.hero__inner{grid-template-columns:minmax(0,1fr)}}
