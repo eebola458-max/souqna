@@ -62,7 +62,7 @@ async function loadFavs() {
 }
 async function loadProfile() {
   if (!state.user) { state.profile = null; return null; }
-  const { data } = await sb.from("profiles").select("id,email,full_name,phone,governorate,city,is_admin,is_banned,banned_until,ban_reason,is_merchant,shop_name,merchant_since,merchant_activity,created_at").eq("id", state.user.id).maybeSingle();
+  const { data } = await sb.from("profiles").select("id,email,full_name,phone,governorate,city,is_admin,is_banned,banned_until,ban_reason,is_merchant,shop_name,merchant_since,merchant_activity,merchant_category_id,created_at").eq("id", state.user.id).maybeSingle();
   state.profile = data || null;
   return state.profile;
 }
@@ -689,12 +689,15 @@ async function pagePost(editId) {
     existing.phone = ownPhone || "";
   }
   const cats = state.cats;
-  const selCat = existing ? existing.category_id : (cats[0] && cats[0].id);
+  const initialKind = existing?.listing_kind || (state.profile?.merchant_activity === "services" ? "service" : "goods");
+  const approvedCat = cats.find((c) => String(c.id) === String(state.profile?.merchant_category_id));
+  const serviceCat = cats.find((c) => c.slug === "services");
+  const selCat = existing?.category_id ?? (approvedCat || (initialKind === "service" ? serviceCat : null) || cats[0])?.id;
   $("#app").innerHTML = `<div class="container form-wrap">
     <div class="breadcrumb"><a href="#/">الرئيسية</a><span>/</span><span>${editId ? "تعديل إعلان" : "أضف إعلان"}</span></div>
     <div class="section__head" style="margin-top:14px"><div><h2>${editId ? "تعديل الإعلان" : "اعرض حاجتك للبيع"}</h2><p>املأ البيانات بدقة عشان تبيع أسرع</p></div></div>
     <form class="card-panel" id="post-form" novalidate>
-      <div class="field"><label for="listing-kind">نوع الإعلان</label><select class="select" id="listing-kind" name="listing_kind">${options({goods:"منتج",service:"خدمة"},existing?.listing_kind || "goods")}</select></div>
+      <div class="field"><label for="listing-kind">نوع الإعلان</label><select class="select" id="listing-kind" name="listing_kind">${options({goods:"منتج",service:"خدمة"},initialKind)}</select></div>
       <div class="field"><label>صور الإعلان</label>
         <div class="upload" id="drop"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0 4 4m-4-4L8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           <b>اضغط لاختيار الصور</b><span>حتى ${SITE.maxImages} صور، JPG أو PNG، أقصى ${SITE.maxImageMB} ميجا للصورة</span></div>
@@ -767,9 +770,17 @@ async function pagePost(editId) {
     $("#condition-field").hidden = service;
     const priceInput = $("#post-form").elements.namedItem("price");
     priceInput.disabled = service && $("#service-price-type").value === "quote";
+    $("#post-form").elements.namedItem("title").placeholder = service ? "مثال: صيانة موبايلات في بيلا" : "مثال: آيفون 13 برو 128 جيجا بحالة ممتازة";
+    $("#post-form").elements.namedItem("description").placeholder = service ? "اكتب تفاصيل الخدمة وما يشمله السعر..." : "اكتب تفاصيل الحاجة: حالتها، سبب البيع، أي ملاحظات...";
   };
-  if (!existing && state.profile?.merchant_activity === "services") $("#listing-kind").value = "service";
-  $("#listing-kind").onchange = syncListingKind;
+  $("#listing-kind").onchange = () => {
+    const category = $("#cat-sel");
+    if (!existing && $("#listing-kind").value === "service" && serviceCat && category.value === String(cats[0]?.id) && !approvedCat) {
+      category.value = String(serviceCat.id);
+      renderExtra();
+    }
+    syncListingKind();
+  };
   $("#service-price-type").onchange = syncListingKind;
   syncListingKind();
 
