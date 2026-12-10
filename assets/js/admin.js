@@ -46,6 +46,7 @@ function paintNav(active, counts = {}) {
 
 /* ---------------- guards ---------------- */
 async function boot() {
+  $("#view").innerHTML = `<div class="admin-loading"><div class="spin"></div><span>بنجهّز لوحة التحكم...</span></div>`;
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return deny("لازم تسجل دخول الأول", `<a class="btn btn--primary" href="/#/login">تسجيل الدخول</a>`);
   const { data: prof } = await sb.from("profiles").select("id,email,full_name,is_admin,is_banned").eq("id", session.user.id).maybeSingle();

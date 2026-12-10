@@ -156,6 +156,19 @@ function paintChrome() {
     acct.querySelector(".label").textContent = "دخول";
     acct.onclick = () => (location.hash = "#/login");
   }
+  const ha = $(".header-actions");
+  let adm = $("#btn-admin");
+  if (state.profile && state.profile.is_admin) {
+    if (!adm) {
+      adm = document.createElement("a");
+      adm.id = "btn-admin";
+      adm.className = "hbtn";
+      adm.href = "/admin";
+      adm.title = "لوحة التحكم";
+      adm.innerHTML = `<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="2.6" stroke="currentColor" stroke-width="1.9"/><path d="M3 9.5h18M8 14.5h8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg><span class="label">لوحة التحكم</span>`;
+      ha.insertBefore(adm, $("#btn-post"));
+    }
+  } else if (adm) adm.remove();
   $("#btn-fav").onclick = () => (location.hash = "#/favourites");
   $("#btn-post").onclick = () => (location.hash = state.user ? "#/post" : "#/login?next=post");
   $("#header-search").onsubmit = (e) => {
@@ -449,6 +462,7 @@ function pageLogin(next) {
         toast("حسابك محظور، تواصل مع الدعم", "err");
         return;
       }
+      if (!next && state.profile && state.profile.is_admin) { location.href = "/admin"; return; }
       location.hash = next ? (next === "post" ? "#/post" : "#/" + next) : "#/my";
     } finally { btn.disabled = false; }
   };
