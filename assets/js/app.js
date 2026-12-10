@@ -63,7 +63,7 @@ async function loadProfile() {
   return state.profile;
 }
 
-const LISTING_SELECT = "id,title,description,price,is_negotiable,condition,governorate,city,phone,images,attributes,status,is_featured,views,created_at,user_id,category_id,categories(id,name,slug,icon)";
+const LISTING_SELECT = "id,title,description,price,is_negotiable,condition,governorate,city,images,attributes,status,is_featured,views,created_at,user_id,category_id,categories(id,name,slug,icon)";
 
 async function queryListings(o = {}) {
   let q = sb.from("listings").select(LISTING_SELECT, { count: "exact" });
@@ -349,8 +349,14 @@ async function pageListing(id) {
     b.classList.add("is-active");
   });
   $("#reveal").onclick = async () => {
+    if (!state.user) { toast("سجل دخول الأول عشان تشوف رقم البائع", "err"); location.hash = "#/login"; return; }
     const { data, error } = await sb.rpc("reveal_phone", { p_listing_id: l.id });
-    if (error || !data) { toast("مش قادرين نعرض الرقم دلوقتي", "err"); return; }
+    if (error) {
+      const msg = String(error.message || "");
+      toast(/الحد الأقصى/.test(msg) ? msg : /موقوف/.test(msg) ? "حسابك موقوف" : "مش قادرين نعرض الرقم دلوقتي", "err");
+      return;
+    }
+    if (!data) { toast("صاحب الإعلان ماحطش رقم تواصل", "err"); return; }
     $("#phone-box").innerHTML = `<a class="phone-number" href="tel:${esc(data)}">${esc(data)}</a>
       <a class="btn btn--block" style="margin-top:8px" href="https://wa.me/2${esc(String(data).replace(/\D/g, ""))}" target="_blank" rel="noopener">💬 واتساب</a>`;
   };
@@ -488,6 +494,8 @@ async function pagePost(editId) {
     const { data } = await sb.from("listings").select("*").eq("id", editId).maybeSingle();
     if (!data || data.user_id !== state.user.id) { toast("الإعلان مش بتاعك", "err"); location.hash = "#/my"; return; }
     existing = data;
+    const { data: ownPhone } = await sb.rpc("listing_phone", { p_listing_id: Number(editId) });
+    existing.phone = ownPhone || "";
   }
   const cats = state.cats;
   const selCat = existing ? existing.category_id : (cats[0] && cats[0].id);
@@ -593,20 +601,22 @@ async function pagePost(editId) {
         category_id: Number(f.category_id.value),
         governorate: f.governorate.value,
         city: f.city.value.trim().slice(0, 40),
-        phone, images: urls, attributes,
+        images: urls, attributes,
         status: editId ? (existing.status === "rejected" ? "pending" : existing.status) : "pending"
       };
+      let savedId = editId ? Number(editId) : null;
       if (editId) {
         const { error } = await sb.from("listings").update(payload).eq("id", editId);
         if (error) throw error;
-        toast("تم حفظ التعديلات ✅", "ok");
-        location.hash = `#/l/${editId}`;
       } else {
         const { data, error } = await sb.from("listings").insert({ ...payload, user_id: state.user.id }).select("id").single();
         if (error) throw error;
-        toast("إعلانك اتنشر وهو دلوقتي في المراجعة ✅", "ok");
-        location.hash = `#/l/${data.id}`;
+        savedId = data.id;
       }
+      const { error: phErr } = await sb.rpc("set_listing_phone", { p_listing_id: savedId, p_phone: phone });
+      if (phErr) throw phErr;
+      toast(editId ? "تم حفظ التعديلات ✅" : "إعلانك اتنشر وهو دلوقتي في المراجعة ✅", "ok");
+      location.hash = `#/l/${savedId}`;
     } catch (err) {
       console.error(err);
       toast("مش قادرين ننشر الإعلان، جرّب تاني", "err");

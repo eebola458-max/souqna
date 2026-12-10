@@ -281,7 +281,7 @@ async function pageUser(id) {
   ]);
   if (!u) { $("#view").innerHTML = `<div class="empty">المستخدم مش موجود</div>`; return; }
   $("#view").innerHTML = `<div class="admin-top"><div><a href="#/users" style="font-size:12.5px;color:#6b7a74">← رجوع للمستخدمين</a><h1 style="margin-top:6px">${esc(u.full_name || "بدون اسم")}</h1><div class="who">${esc(u.email || "")}</div></div>
-    <div class="actions">${u.is_banned ? `<button class="btn btn--sm" id="ub">إلغاء الحظر</button>` : `<button class="btn btn--sm btn--danger" id="bn">حظر الحساب</button>`}</div></div>
+    <div class="actions">${u.is_admin ? `<button class="btn btn--sm" id="rmadm">إلغاء صلاحية الأدمن</button>` : `<button class="btn btn--sm" id="mkadm">ترقية لأدمن</button>`}${u.is_banned ? `<button class="btn btn--sm" id="ub">إلغاء الحظر</button>` : `<button class="btn btn--sm btn--danger" id="bn">حظر الحساب</button>`}</div></div>
     <div class="stat-grid">
       <div class="stat"><span>الإعلانات</span><b>${num(count)}</b><i>إجمالي</i></div>
       <div class="stat"><span>الحالة</span><b style="font-size:18px">${u.is_banned ? "محظور" : "نشط"}</b><i>${esc(u.ban_reason || "")}</i></div>
@@ -310,6 +310,17 @@ async function pageUser(id) {
     const { error } = await sb.from("profiles").update({ is_banned: false, ban_reason: null }).eq("id", id);
     if (error) return toast("فشل", "err");
     toast("تم إلغاء الحظر ✅", "ok"); pageUser(id);
+  };
+  const mk = $("#mkadm"), rm = $("#rmadm");
+  if (mk) mk.onclick = async () => {
+    const { error } = await sb.rpc("set_admin", { p_user_id: id, p_is_admin: true });
+    if (error) return toast(error.message || "فشل", "err");
+    toast("تم ترقية المستخدم لأدمن ✅", "ok"); pageUser(id);
+  };
+  if (rm) rm.onclick = async () => {
+    const { error } = await sb.rpc("set_admin", { p_user_id: id, p_is_admin: false });
+    if (error) return toast(error.message || "فشل", "err");
+    toast("تم إلغاء صلاحية الأدمن ✅", "ok"); pageUser(id);
   };
 }
 

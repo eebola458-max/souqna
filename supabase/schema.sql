@@ -27,8 +27,8 @@ begin
           coalesce(new.raw_user_meta_data->>'full_name', ''),
           coalesce(new.raw_user_meta_data->>'phone', ''))
   on conflict (id) do nothing;
-  update public.profiles set is_admin = true
-   where id = new.id and lower(coalesce(email,'')) = 'ymhmad834@gmail.com';
+  -- is_admin is never derived from the email. It is set only by an existing
+  -- admin through public.set_admin(), and it can be revoked the same way.
   return new;
 end $$;
 
@@ -90,7 +90,6 @@ create table if not exists public.listings (
   condition text not null default 'used' check (condition in ('new','like_new','used')),
   governorate text not null default '',
   city text not null default '',
-  phone text not null default '',
   images text[] not null default '{}',
   attributes jsonb not null default '{}'::jsonb,
   status text not null default 'pending' check (status in ('pending','active','rejected','sold','deleted')),
@@ -153,13 +152,25 @@ create table if not exists public.reports (
 );
 create index if not exists reports_status_idx on public.reports (status, created_at desc);
 
--- ---------- contact reveals ----------
-create table if not exists public.listing_contacts (
+-- ---------- private seller contact (never on the public listing row) ----------
+create table if not exists public.listing_phones (
+  listing_id bigint primary key references public.listings(id) on delete cascade,
+  phone text not null default '',
+  updated_at timestamptz not null default now()
+);
+alter table public.listing_phones enable row level security;
+revoke all on public.listing_phones from anon, authenticated;
+
+-- ---------- contact reveal log ----------
+create table if not exists public.phone_reveals (
   id bigserial primary key,
   listing_id bigint not null references public.listings(id) on delete cascade,
   user_id uuid references public.profiles(id) on delete set null,
   created_at timestamptz not null default now()
 );
+create index if not exists phone_reveals_user_time_idx on public.phone_reveals (user_id, created_at desc);
+alter table public.phone_reveals enable row level security;
+revoke all on public.phone_reveals from anon, authenticated;
 
 -- ---------- settings ----------
 create table if not exists public.settings (
@@ -192,19 +203,105 @@ returns void language sql security definer set search_path = public as $$
   update public.listings set views = views + 1 where id = p_id and status in ('active','sold');
 $$;
 
--- ---------- rpc: reveal phone ----------
-create or replace function public.reveal_phone(p_listing_id bigint)
-returns text language plpgsql security definer set search_path = public as $$
-declare v_phone text;
+-- ---------- rpc: seller keeps and edits their own number ----------
+create or replace function public.set_listing_phone(p_listing_id bigint, p_phone text)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_uid uuid := auth.uid(); v_owner uuid;
 begin
-  select phone into v_phone from public.listings
-   where id = p_listing_id and status in ('active','sold');
-  if v_phone is null then return null; end if;
-  if auth.uid() is not null then
-    insert into public.listing_contacts (listing_id, user_id) values (p_listing_id, auth.uid());
+  if v_uid is null then raise exception 'لازم تسجل دخول الأول' using errcode='28000'; end if;
+  select user_id into v_owner from public.listings where id = p_listing_id;
+  if v_owner is null then raise exception 'الإعلان مش موجود' using errcode='P0002'; end if;
+  if v_owner <> v_uid and not public.is_admin() then
+    raise exception 'مش مسموح تعدّل رقم الإعلان ده' using errcode='42501';
   end if;
+  if p_phone !~ '^01[0-9]{9}$' then raise exception 'رقم مصري غير صحيح' using errcode='22023'; end if;
+  insert into public.listing_phones (listing_id, phone, updated_at)
+  values (p_listing_id, p_phone, now())
+  on conflict (listing_id) do update set phone = excluded.phone, updated_at = now();
+end $$;
+revoke all on function public.set_listing_phone(bigint, text) from public, anon;
+grant execute on function public.set_listing_phone(bigint, text) to authenticated;
+
+-- owner or admin reads the number for editing/moderation; nobody else gets it here
+create or replace function public.listing_phone(p_listing_id bigint)
+returns text language plpgsql security definer set search_path = public as $$
+declare v_uid uuid := auth.uid(); v_owner uuid; v_phone text;
+begin
+  if v_uid is null then return null; end if;
+  select user_id into v_owner from public.listings where id = p_listing_id;
+  if v_owner is null then return null; end if;
+  if v_owner <> v_uid and not public.is_admin() then return null; end if;
+  select phone into v_phone from public.listing_phones where listing_id = p_listing_id;
   return v_phone;
 end $$;
+revoke all on function public.listing_phone(bigint) from public, anon;
+grant execute on function public.listing_phone(bigint) to authenticated;
+
+-- ---------- rpc: reveal phone (signed-in only, rate limited, logged) ----------
+create or replace function public.reveal_phone(p_listing_id bigint)
+returns text language plpgsql security definer set search_path = public as $$
+declare v_uid uuid := auth.uid(); v_phone text; v_recent int;
+begin
+  if v_uid is null then
+    raise exception 'لازم تسجل دخول عشان تشوف رقم البائع' using errcode='28000';
+  end if;
+  if public.is_banned() then
+    raise exception 'حسابك موقوف' using errcode='42501';
+  end if;
+  if not public.is_admin() then
+    select count(*) into v_recent from public.phone_reveals
+     where user_id = v_uid and created_at > now() - interval '1 hour';
+    if v_recent >= 10 then
+      raise exception 'وصلت الحد الأقصى لإظهار الأرقام (10 في الساعة)' using errcode='53400';
+    end if;
+  end if;
+  select lp.phone into v_phone
+    from public.listing_phones lp join public.listings l on l.id = lp.listing_id
+   where lp.listing_id = p_listing_id and l.status in ('active','sold');
+  if coalesce(v_phone,'') = '' then return null; end if;
+  insert into public.phone_reveals (listing_id, user_id) values (p_listing_id, v_uid);
+  return v_phone;
+end $$;
+revoke all on function public.reveal_phone(bigint) from public, anon;
+grant execute on function public.reveal_phone(bigint) to authenticated;
+
+-- ---------- admin flag: explicit, admin-set, revocable ----------
+create or replace function public.set_admin(p_user_id uuid, p_is_admin boolean)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null or not public.is_admin() then
+    raise exception 'الإجراء ده للمسؤولين بس' using errcode='42501';
+  end if;
+  if p_user_id = auth.uid() and p_is_admin is false then
+    raise exception 'مش مسموح تشيل صلاحية الأدمن من حسابك انت' using errcode='42501';
+  end if;
+  update public.profiles set is_admin = p_is_admin, updated_at = now() where id = p_user_id;
+  return found;
+end $$;
+revoke all on function public.set_admin(uuid, boolean) from public, anon;
+grant execute on function public.set_admin(uuid, boolean) to authenticated;
+
+-- ---------- moderation fields are owned by the server on insert ----------
+create or replace function public.listings_insert_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null or public.is_admin() then
+    new.updated_at := now();
+    return new;
+  end if;
+  new.user_id := auth.uid();
+  new.status := 'pending';
+  new.is_featured := false;
+  new.views := 0;
+  new.rejection_reason := null;
+  new.approved_at := null;
+  new.created_at := now();
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists listings_insert_guard_trg on public.listings;
+create trigger listings_insert_guard_trg before insert on public.listings
+for each row execute function public.listings_insert_guard();
 
 -- ============================================================
 -- Row Level Security
@@ -215,7 +312,7 @@ alter table public.listings enable row level security;
 alter table public.favorites enable row level security;
 alter table public.reports enable row level security;
 alter table public.settings enable row level security;
-alter table public.listing_contacts enable row level security;
+alter table public.phone_reveals enable row level security;
 
 drop policy if exists profiles_select on public.profiles;
 create policy profiles_select on public.profiles for select
@@ -269,8 +366,8 @@ drop policy if exists settings_admin on public.settings;
 create policy settings_admin on public.settings for all
   using (public.is_admin()) with check (public.is_admin());
 
-drop policy if exists contacts_select_admin on public.listing_contacts;
-create policy contacts_select_admin on public.listing_contacts for select using (public.is_admin());
+drop policy if exists phone_reveals_admin on public.phone_reveals;
+create policy phone_reveals_admin on public.phone_reveals for select using (public.is_admin());
 
 -- ============================================================
 -- Public seller view (safe columns, bypasses profiles RLS)

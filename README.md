@@ -27,8 +27,9 @@ vercel.json           headers أمنية + CSP
 4. Deploy على Vercel.
 
 ## الأدمن
-الحساب المسجّل بـ `ymhmad834@gmail.com` بياخد `is_admin = true` تلقائياً من trigger على `auth.users`.
-لوحة التحكم على `/admin.html`.
+الأدمن بيتحدد بشكل صريح بس: أدمن حالي بينادي `public.set_admin(p_user_id, p_is_admin)` من صفحة المستخدم في اللوحة (زرار ترقية / إلغاء صلاحية).
+مفيش أي ترقية تلقائية بالبريد — الـ trigger على `auth.users` بيعمل صف البروفايل بس.
+لوحة التحكم على `/admin` (و `/admin.html` بتحوّل ليه).
 
 ## الأمان (ملخص)
 - RLS مفعّل على كل الجداول؛ المستخدم بيعدّل صفوفه بس، والأدمن بس بيعمل moderation.
@@ -37,4 +38,7 @@ vercel.json           headers أمنية + CSP
 - Storage: bucket عام للقراءة، والكتابة جوه فولدر `auth.uid()` بس.
 - مفاتيح: anon key فقط في الكلاينت، مفيش service_role ولا أسرار في الريبو.
 - XSS: كل النصوص بتتهرّب (`esc()`) قبل الحقن في HTML.
-- Rate limiting: دوال `can_post()` / `can_report()` بتحدّ عدد النشر والبلاغات لكل مستخدم.
+- Rate limiting: دوال `can_post()` / `can_report()` بتحدّ عدد النشر والبلاغات لكل مستخدم، و`reveal_phone()` بتحدّ إظهار الأرقام (10 في الساعة لكل مستخدم).
+- رقم البائع مش موجود على صف الإعلان: بيتحفظ في `listing_phones` (RLS مفعّل، مفيش أي policy للقراءة، وممنوع `anon`/`authenticated` من الجدول).
+  القراءة بتحصل بس عبر `reveal_phone()` (لازم session + rate limit + تسجيل في `phone_reveals`) أو `listing_phone()` (المالك أو الأدمن فقط).
+- `listings_insert_guard` بيثبّت حقول الإشراف على السيرفر وقت الإنشاء: `status='pending'`, `is_featured=false`, `views=0`, والتواريخ من السيرفر.
