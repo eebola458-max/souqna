@@ -12,7 +12,7 @@ const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const num = (n) => new Intl.NumberFormat("ar-EG", { maximumFractionDigits: 0 }).format(Number(n) || 0);
+const num = (n) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Number(n) || 0);
 const money = (n, neg) => (Number(n) > 0 ? `${num(n)} <small>ج.م</small>` : `<small>${neg ? "قابل للتفاوض" : "على السوم"}</small>`);
 const PLACEHOLDER = "/assets/img/placeholder.svg";
 
@@ -484,7 +484,7 @@ async function pagePost(editId) {
       <div class="field"><label>صور الإعلان</label>
         <div class="upload" id="drop"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0 4 4m-4-4L8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           <b>اضغط لاختيار الصور</b><span>حتى ${SITE.maxImages} صور، JPG أو PNG، أقصى ${SITE.maxImageMB} ميجا للصورة</span></div>
-        <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp" multiple hidden>
+        <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp" multiple class="sr-only">
         <div class="thumbs" id="thumbs"></div><div class="err" id="img-err">أقصى عدد ${SITE.maxImages} صور</div>
       </div>
       <div class="field"><label>عنوان الإعلان *</label><input class="input" name="title" maxlength="80" required placeholder="مثال: آيفون 13 برو 128 جيجا بحالة ممتازة" value="${esc(existing ? existing.title : "")}"><div class="err">العنوان لازم 5 حروف على الأقل</div></div>

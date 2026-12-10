@@ -9,7 +9,7 @@ const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSessio
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const num = (n) => new Intl.NumberFormat("ar-EG").format(Number(n) || 0);
+const num = (n) => new Intl.NumberFormat("en-US").format(Number(n) || 0);
 const dt = (t) => new Date(t).toLocaleString("ar-EG", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const PLACEHOLDER = "/assets/img/placeholder.svg";
 
@@ -84,7 +84,7 @@ async function pageOverview() {
     sb.from("reports").select("*", { count: "exact", head: true }).eq("status", "open"),
     sb.from("profiles").select("*", { count: "exact", head: true }).gte("created_at", weekAgo),
     sb.from("listings").select("*", { count: "exact", head: true }).gte("created_at", weekAgo),
-    sb.from("listings").select("id,title,price,status,images,created_at,profiles(full_name,email),categories(name)").order("created_at", { ascending: false }).limit(6),
+    sb.from("listings").select("id,title,price,status,images,created_at,profiles!listings_user_id_fkey(full_name,email),categories(name)").order("created_at", { ascending: false }).limit(6),
     sb.from("reports").select("id,reason,created_at,status,listings(id,title)").eq("status", "open").order("created_at", { ascending: false }).limit(5)
   ]);
   const stats = [
@@ -124,7 +124,7 @@ async function pageListings(params) {
   await drawListings(status, q);
 }
 async function drawListings(status, q) {
-  let query = sb.from("listings").select("id,title,price,status,is_featured,views,images,created_at,rejection_reason,profiles(full_name,email),categories(name)", { count: "exact" });
+  let query = sb.from("listings").select("id,title,price,status,is_featured,views,images,created_at,rejection_reason,profiles!listings_user_id_fkey(full_name,email),categories(name)", { count: "exact" });
   if (status !== "all") query = query.eq("status", status);
   if (q) query = query.ilike("title", `%${q.replace(/[%,()]/g, " ")}%`);
   const { data, count } = await query.order("created_at", { ascending: false }).limit(60);
@@ -187,7 +187,7 @@ async function drawListings(status, q) {
 /* ---------------- single listing ---------------- */
 async function pageListing(id) {
   paintNav("listings");
-  const { data: l } = await sb.from("listings").select("*, profiles(full_name,email,id), categories(name,icon)").eq("id", id).maybeSingle();
+  const { data: l } = await sb.from("listings").select("*, profiles!listings_user_id_fkey(full_name,email,id), categories(name,icon)").eq("id", id).maybeSingle();
   if (!l) { $("#view").innerHTML = `<div class="empty">الإعلان مش موجود</div>`; return; }
   $("#view").innerHTML = `<div class="admin-top"><div><a href="#/listings" style="font-size:12.5px;color:#6b7a74">← رجوع للإعلانات</a><h1 style="margin-top:6px">${esc(l.title)}</h1></div>
     <div class="actions">

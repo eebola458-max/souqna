@@ -33,7 +33,7 @@ with owner as (select id from public.profiles where email = 'mariam@souqna.app' 
      owner2 as (select id from public.profiles where email = 'ahmed@souqna.app' limit 1),
      owner3 as (select id from public.profiles where email = 'nour@souqna.app' limit 1)
 insert into public.listings (user_id, category_id, title, description, price, is_negotiable, condition, governorate, city, phone, images, attributes, status, is_featured, views, created_at, approved_at)
-select o.id, c.id, v.title, v.descr, v.price, v.neg, v.cond, v.gov, v.city, v.phone, v.imgs, v.attrs::jsonb, v.status, v.feat, v.views, now() - (v.days || ' days')::interval, now()
+select o.id, c.id, v.title, v.descr, v.price::numeric, v.neg::boolean, v.cond, v.gov, v.city, v.phone, v.imgs, v.attrs::jsonb, v.status, v.feat::boolean, v.views::int, now() - (v.days::int || ' days')::interval, now()
 from (values
  ('mobiles','آيفون 13 برو 128 جيجا — حالة ممتازة','الجهاز بحالة الزيرو، استخدام حماية من أول يوم، البطارية 91%. معاه الكرتونة والشاحن الأصلي. مفيش أي خدش أو صيانة.','18500',true,'like_new','القاهرة','مدينة نصر','01012345678',array['https://picsum.photos/seed/iphone13/900/700','https://picsum.photos/seed/iphone13b/900/700'],'{"الماركة":"Apple","السعة":"128 جيجا","حالة البطارية":"91%"}','active',true,342,3),
  ('cars','تويوتا كورولا 2019 أوتوماتيك — فابريكة بالكامل','عربية حالتها ممتازة، فابريكة بالكامل، صيانة دورية في التوكيل، كاوتش جديد، رخصة سنة. جاهزة للنقل فوراً.','745000',true,'used','الجيزة','6 أكتوبر','01098765432',array['https://picsum.photos/seed/corolla/900/700','https://picsum.photos/seed/corolla2/900/700'],'{"الماركة":"تويوتا","الموديل":"كورولا","سنة الصنع":"2019","عدد الكيلومترات":"98,000 كم","ناقل الحركة":"أوتوماتيك","نوع الوقود":"بنزين"}','active',true,1204,5),
