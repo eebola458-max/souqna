@@ -1,0 +1,727 @@
+/* ============================================================
+   Souqna — public app
+   ============================================================ */
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+import { SUPABASE_URL, SUPABASE_ANON_KEY, SITE, GOVERNORATES } from "./config.js";
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+});
+
+/* ---------------- helpers ---------------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = (n) => new Intl.NumberFormat("ar-EG", { maximumFractionDigits: 0 }).format(Number(n) || 0);
+const money = (n, neg) => (Number(n) > 0 ? `${num(n)} <small>ج.م</small>` : `<small>${neg ? "قابل للتفاوض" : "على السوم"}</small>`);
+const PLACEHOLDER = "/assets/img/placeholder.svg";
+
+function timeAgo(ts) {
+  const d = new Date(ts), diff = (Date.now() - d.getTime()) / 1000;
+  if (diff < 60) return "الآن";
+  if (diff < 3600) return `منذ ${num(Math.floor(diff / 60))} دقيقة`;
+  if (diff < 86400) return `منذ ${num(Math.floor(diff / 3600))} ساعة`;
+  if (diff < 604800) return `منذ ${num(Math.floor(diff / 86400))} يوم`;
+  return d.toLocaleDateString("ar-EG", { day: "numeric", month: "long" });
+}
+function toast(msg, kind = "") {
+  const w = $("#toasts");
+  const el = document.createElement("div");
+  el.className = "toast " + (kind ? "toast--" + kind : "");
+  el.textContent = msg;
+  w.appendChild(el);
+  setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .3s"; setTimeout(() => el.remove(), 320); }, 3200);
+}
+function modal(html) {
+  const root = $("#modal-root");
+  root.innerHTML = `<div class="modal-back"><div class="modal">${html}</div></div>`;
+  root.querySelector(".modal-back").addEventListener("click", (e) => { if (e.target.classList.contains("modal-back")) closeModal(); });
+  return root.querySelector(".modal");
+}
+function closeModal() { $("#modal-root").innerHTML = ""; }
+
+const state = { user: null, profile: null, cats: [], settings: {}, favs: new Set() };
+
+/* ---------------- data ---------------- */
+async function loadCategories() {
+  const { data } = await sb.from("categories").select("id,name,slug,icon,fields,sort_order,is_active").eq("is_active", true).order("sort_order");
+  state.cats = data || [];
+}
+async function loadSettings() {
+  const { data } = await sb.from("settings").select("key,value");
+  state.settings = Object.fromEntries((data || []).map((r) => [r.key, r.value]));
+}
+async function loadFavs() {
+  if (!state.user) { state.favs = new Set(); return; }
+  const { data } = await sb.from("favorites").select("listing_id");
+  state.favs = new Set((data || []).map((r) => Number(r.listing_id)));
+}
+async function loadProfile() {
+  if (!state.user) { state.profile = null; return null; }
+  const { data } = await sb.from("profiles").select("id,email,full_name,phone,governorate,city,is_admin,is_banned,created_at").eq("id", state.user.id).maybeSingle();
+  state.profile = data || null;
+  return state.profile;
+}
+
+const LISTING_SELECT = "id,title,description,price,is_negotiable,condition,governorate,city,phone,images,attributes,status,is_featured,views,created_at,user_id,category_id,categories(id,name,slug,icon)";
+
+async function queryListings(o = {}) {
+  let q = sb.from("listings").select(LISTING_SELECT, { count: "exact" });
+  const status = o.status || ["active"];
+  q = Array.isArray(status) ? q.in("status", status) : q.eq("status", status);
+  if (o.category) q = q.eq("category_id", o.category);
+  if (o.userId) q = q.eq("user_id", o.userId);
+  if (o.featured) q = q.eq("is_featured", true);
+  if (o.gov) q = q.eq("governorate", o.gov);
+  if (o.cond) q = q.eq("condition", o.cond);
+  if (o.min != null && o.min !== "") q = q.gte("price", Number(o.min));
+  if (o.max != null && o.max !== "") q = q.lte("price", Number(o.max));
+  if (o.q) {
+    const term = String(o.q).replace(/[%,()]/g, " ").trim().slice(0, 60);
+    if (term) q = q.or(`title.ilike.%${term}%,description.ilike.%${term}%`);
+  }
+  const sort = o.sort || "new";
+  if (sort === "cheap") q = q.order("price", { ascending: true });
+  else if (sort === "expensive") q = q.order("price", { ascending: false });
+  else if (sort === "views") q = q.order("views", { ascending: false });
+  else q = q.order("created_at", { ascending: false });
+  const from = o.from || 0, to = from + (o.limit || 24) - 1;
+  q = q.range(from, to);
+  const { data, error, count } = await q;
+  if (error) { console.error(error); return { rows: [], count: 0 }; }
+  return { rows: data || [], count: count || 0 };
+}
+
+/* ---------------- cards ---------------- */
+function cardHTML(l) {
+  const img = (l.images && l.images[0]) || PLACEHOLDER;
+  const cat = l.categories ? l.categories.name : "";
+  const fav = state.favs.has(Number(l.id));
+  const badges = [];
+  if (l.status === "sold") badges.push(`<span class="badge badge--sold">تم البيع</span>`);
+  if (l.is_featured) badges.push(`<span class="badge badge--amber">مميز ⭐</span>`);
+  if (l.condition === "new") badges.push(`<span class="badge badge--mint">جديد</span>`);
+  return `
+  <article class="card" data-id="${l.id}">
+    <a class="card__media" href="#/l/${l.id}" aria-label="${esc(l.title)}">
+      <img src="${esc(img)}" alt="${esc(l.title)}" loading="lazy" onerror="this.src='${PLACEHOLDER}'">
+      <div class="card__badges">${badges.join("")}</div>
+    </a>
+    <button class="fav-btn ${fav ? "is-on" : ""}" data-fav="${l.id}" aria-label="أضف للمفضلة" title="أضف للمفضلة">
+      <svg viewBox="0 0 24 24" fill="${fav ? "currentColor" : "none"}"><path d="M12 20s-7.5-4.7-7.5-9.6A4.4 4.4 0 0 1 12 7.2a4.4 4.4 0 0 1 7.5 3.2C19.5 15.3 12 20 12 20Z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>
+    </button>
+    <div class="card__body">
+      <div class="card__price">${money(l.price, l.is_negotiable)}</div>
+      <a class="card__title" href="#/l/${l.id}">${esc(l.title)}</a>
+      <div class="card__meta">
+        <span class="loc"><svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="10" r="2.4" stroke="currentColor" stroke-width="1.8"/></svg><span>${esc(l.city || l.governorate || "مصر")}</span></span>
+        <span>${esc(cat)}</span>
+      </div>
+    </div>
+  </article>`;
+}
+
+function gridSkeleton(n = 8) {
+  return `<div class="grid">${Array.from({ length: n }).map(() => `
+    <div class="sk-card"><div class="sk sk-media"></div><div class="sk sk-line" style="width:50%"></div><div class="sk sk-line"></div><div class="sk sk-line" style="width:70%"></div></div>`).join("")}</div>`;
+}
+
+function emptyState(title, sub, cta) {
+  return `<div class="empty">
+    <svg viewBox="0 0 120 120" fill="none"><circle cx="60" cy="60" r="56" fill="#f3ecdf"/><path d="M36 78V54a24 24 0 0 1 48 0v24" stroke="#0d3b32" stroke-width="4" stroke-linecap="round"/><path d="M48 78V64a12 12 0 0 1 24 0v14" stroke="#0d3b32" stroke-width="4" stroke-linecap="round"/><circle cx="60" cy="36" r="4" fill="#ffb020"/><path d="M30 88h60" stroke="#0d3b32" stroke-width="4" stroke-linecap="round"/></svg>
+    <h3>${esc(title)}</h3><p>${esc(sub)}</p>${cta || ""}</div>`;
+}
+
+/* ---------------- header / footer ---------------- */
+function paintChrome() {
+  const strip = $("#cat-strip");
+  const active = (location.hash.match(/^#\/c\/([^?]+)/) || [])[1];
+  strip.innerHTML = `<a class="cat-chip ${!active && !location.hash.startsWith("#/search") ? "is-active" : ""}" href="#/">🏠 الرئيسية</a>` +
+    state.cats.map((c) => `<a class="cat-chip ${active === c.slug ? "is-active" : ""}" href="#/c/${c.slug}"><span class="emoji">${esc(c.icon)}</span>${esc(c.name)}</a>`).join("");
+  const fc = $("#footer-cats");
+  if (fc) fc.innerHTML = state.cats.slice(0, 6).map((c) => `<a href="#/c/${c.slug}">${esc(c.name)}</a>`).join("");
+  const s = state.settings;
+  if (s.site_name) {
+    document.title = `${s.site_name} | بيع واشتري في مصر`;
+    $$(".logo-word").forEach((el) => { const sm = el.querySelector("small"); el.innerHTML = `${esc(s.site_name)}${sm ? sm.outerHTML : ""}`; });
+  }
+  if (s.contact_email) { const a = $("#footer-contact"); if (a) { a.href = `mailto:${s.contact_email}`; a.textContent = s.contact_email; } }
+  if (s.footer_text) { const fa = $("#footer-about"); if (fa) fa.textContent = s.footer_text; }
+  const acct = $("#btn-account");
+  if (state.user) {
+    const nm = (state.profile && state.profile.full_name) || "حسابي";
+    acct.querySelector(".label").textContent = nm.split(" ")[0];
+    acct.onclick = () => (location.hash = "#/my");
+  } else {
+    acct.querySelector(".label").textContent = "دخول";
+    acct.onclick = () => (location.hash = "#/login");
+  }
+  $("#btn-fav").onclick = () => (location.hash = "#/favourites");
+  $("#btn-post").onclick = () => (location.hash = state.user ? "#/post" : "#/login?next=post");
+  $("#header-search").onsubmit = (e) => {
+    e.preventDefault();
+    const q = $("#header-q").value.trim();
+    location.hash = `#/search?q=${encodeURIComponent(q)}`;
+  };
+}
+
+/* ---------------- pages ---------------- */
+async function pageHome() {
+  const app = $("#app");
+  const [latest, featured] = await Promise.all([
+    queryListings({ limit: 16 }),
+    queryListings({ limit: 4, featured: true })
+  ]);
+  const total = latest.count;
+  const featRows = featured.rows.length ? featured.rows : latest.rows.slice(0, 4);
+  app.innerHTML = `
+  <section class="hero">
+    <div class="container hero__inner">
+      <div>
+        <h1>كل اللي تحتاجه، <em>على بعد خطوة</em></h1>
+        <p class="sub">بيع واشتري في ${esc(state.settings.site_name || "سوقنا")} — سيارات، موبايلات، عقارات، أثاث وأكتر. اعرض إعلانك مجاناً ووصّل لآلاف المشترين في محافظتك.</p>
+        <form class="hero-search" id="hero-form">
+          <input id="hero-q" type="search" placeholder="اكتب اسم الحاجة اللي بتدور عليها..." aria-label="ابحث">
+          <button class="btn btn--amber" type="submit">ابحث</button>
+        </form>
+        <div class="hero-stats">
+          <div><b>${num(total)}</b><span>إعلان متاح</span></div>
+          <div><b>${num(GOVERNORATES.length)}</b><span>محافظة</span></div>
+          <div><b>${num(state.cats.length)}</b><span>قسم</span></div>
+        </div>
+      </div>
+      <div class="hero-art">
+        <div class="tile">🚗</div><div class="tile">📱</div><div class="tile">🏠</div><div class="tile">🛋️</div>
+      </div>
+    </div>
+  </section>
+  <div class="container">
+    <section class="section">
+      <div class="section__head"><div><h2>اتفرج على الأقسام</h2><p>اختار القسم اللي يهمك وابدأ</p></div></div>
+      <div class="cat-grid">
+        ${state.cats.map((c) => `<a class="cat-card" href="#/c/${c.slug}"><span class="ico">${esc(c.icon)}</span><b>${esc(c.name)}</b></a>`).join("")}
+      </div>
+    </section>
+    ${featRows.length ? `
+    <section class="section">
+      <div class="section__head"><div><h2>إعلانات مميزة ⭐</h2><p>أكتر الإعلانات اللي بتشد الانتباه</p></div><a class="link-more" href="#/search?featured=1">شوف الكل ←</a></div>
+      <div class="grid">${featRows.map(cardHTML).join("")}</div>
+    </section>` : ""}
+    <section class="section">
+      <div class="section__head"><div><h2>أحدث الإعلانات</h2><p>آخر اللي اتضاف على سوقنا</p></div><a class="link-more" href="#/search">شوف الكل ←</a></div>
+      <div id="latest-grid">${latest.rows.length ? `<div class="grid">${latest.rows.map(cardHTML).join("")}</div>` : emptyState("لسه مفيش إعلانات", "كون أول واحد يعرض حاجة للبيع على سوقنا.", `<a class="btn btn--primary" href="#/post">أضف إعلانك الأول</a>`)}</div>
+    </section>
+  </div>`;
+  $("#hero-form").onsubmit = (e) => { e.preventDefault(); location.hash = `#/search?q=${encodeURIComponent($("#hero-q").value.trim())}`; };
+}
+
+async function pageCategory(slug) {
+  const app = $("#app");
+  const cat = state.cats.find((c) => c.slug === slug);
+  if (!cat) { app.innerHTML = `<div class="container">${emptyState("القسم مش موجود", "يمكن القسم اتشال أو الرابط غلط.")}</div>`; return; }
+  app.innerHTML = `<div class="container"><div class="breadcrumb"><a href="#/">الرئيسية</a><span>/</span><span>${esc(cat.name)}</span></div>
+    <section class="section"><div class="section__head"><div><h2>${esc(cat.icon)} ${esc(cat.name)}</h2><p id="cat-count">جاري التحميل...</p></div></div>
+    <div id="cat-grid">${gridSkeleton(8)}</div></section></div>`;
+  const { rows, count } = await queryListings({ category: cat.id, limit: 48 });
+  $("#cat-count").textContent = `${num(count)} إعلان في ${cat.name}`;
+  $("#cat-grid").innerHTML = rows.length ? `<div class="grid">${rows.map(cardHTML).join("")}</div>`
+    : emptyState("مفيش إعلانات في القسم ده لسه", "كن أول من يعرض حاجة هنا.", `<a class="btn btn--primary" href="#/post">أضف إعلان</a>`);
+}
+
+async function pageSearch(params) {
+  const app = $("#app");
+  const q = params.get("q") || "";
+  const catId = params.get("cat") || "";
+  const gov = params.get("gov") || "";
+  const cond = params.get("cond") || "";
+  const min = params.get("min") || "";
+  const max = params.get("max") || "";
+  const sort = params.get("sort") || "new";
+  const featured = params.get("featured") === "1";
+  app.innerHTML = `<div class="container">
+    <div class="breadcrumb"><a href="#/">الرئيسية</a><span>/</span><span>بحث</span></div>
+    <section class="section">
+      <div class="section__head"><div><h2>${q ? `نتايج البحث عن "${esc(q)}"` : "كل الإعلانات"}</h2><p id="res-count">جاري التحميل...</p></div></div>
+      <form class="filters" id="filters">
+        <div class="field"><label>القسم</label><select class="select" name="cat"><option value="">كل الأقسام</option>${state.cats.map((c) => `<option value="${c.id}" ${String(c.id) === String(catId) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
+        <div class="field"><label>المحافظة</label><select class="select" name="gov"><option value="">كل المحافظات</option>${GOVERNORATES.map((g) => `<option ${g === gov ? "selected" : ""}>${esc(g)}</option>`).join("")}</select></div>
+        <div class="field"><label>الحالة</label><select class="select" name="cond"><option value="">الكل</option><option value="new" ${cond === "new" ? "selected" : ""}>جديد</option><option value="like_new" ${cond === "like_new" ? "selected" : ""}>كسر زيرو</option><option value="used" ${cond === "used" ? "selected" : ""}>مستعمل</option></select></div>
+        <div class="field"><label>من سعر</label><input class="input" type="number" min="0" name="min" value="${esc(min)}" placeholder="0"></div>
+        <div class="field"><label>لـ سعر</label><input class="input" type="number" min="0" name="max" value="${esc(max)}" placeholder="بلا حد"></div>
+        <div class="field"><label>الترتيب</label><select class="select" name="sort">
+          <option value="new" ${sort === "new" ? "selected" : ""}>الأحدث</option>
+          <option value="cheap" ${sort === "cheap" ? "selected" : ""}>الأرخص</option>
+          <option value="expensive" ${sort === "expensive" ? "selected" : ""}>الأغلى</option>
+          <option value="views" ${sort === "views" ? "selected" : ""}>الأكتر مشاهدة</option></select></div>
+      </form>
+      <div id="search-grid">${gridSkeleton(8)}</div>
+    </section></div>`;
+  const run = async () => {
+    const { rows, count } = await queryListings({ q, category: catId || undefined, gov, cond, min, max, sort, featured, limit: 48 });
+    $("#res-count").textContent = `${num(count)} نتيجة`;
+    $("#search-grid").innerHTML = rows.length ? `<div class="grid">${rows.map(cardHTML).join("")}</div>`
+      : emptyState("مفيش نتايج", "جرّب كلمة تانية أو وسّع نطاق البحث.", `<a class="btn btn--primary" href="#/search">امسح الفلاتر</a>`);
+  };
+  $("#filters").onchange = () => {
+    const f = new FormData($("#filters"));
+    const p = new URLSearchParams();
+    if (q) p.set("q", q);
+    for (const [k, v] of f) if (v) p.set(k, v);
+    history.replaceState(null, "", `#/search?${p}`);
+    run();
+  };
+  await run();
+}
+
+async function pageListing(id) {
+  const app = $("#app");
+  app.innerHTML = `<div class="container"><section class="section">${gridSkeleton(1)}</section></div>`;
+  const { data: l, error } = await sb.from("listings").select(LISTING_SELECT).eq("id", id).maybeSingle();
+  if (error || !l) {
+    app.innerHTML = `<div class="container"><section class="section">${emptyState("الإعلان مش موجود", "يمكن الإعلان اتشال أو الرابط مش صح.", `<a class="btn btn--primary" href="#/">الرئيسية</a>`)}</section></div>`;
+    return;
+  }
+  const { data: seller } = await sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_banned").eq("id", l.user_id).maybeSingle();
+  const mine = state.user && state.user.id === l.user_id;
+  const isFav = state.favs.has(Number(l.id));
+  const seenKey = "seen:" + l.id;
+  if (!sessionStorage.getItem(seenKey)) { sessionStorage.setItem(seenKey, "1"); sb.rpc("increment_listing_views", { p_id: l.id }); }
+  const images = (l.images && l.images.length) ? l.images : [PLACEHOLDER];
+  const condMap = { new: "جديد", like_new: "كسر زيرو", used: "مستعمل" };
+  const attrs = l.attributes && typeof l.attributes === "object" ? Object.entries(l.attributes).filter(([, v]) => v !== "" && v != null) : [];
+  app.innerHTML = `<div class="container">
+    <div class="breadcrumb"><a href="#/">الرئيسية</a><span>/</span><a href="#/c/${esc(l.categories ? l.categories.slug : "")}">${esc(l.categories ? l.categories.name : "")}</a><span>/</span><span>${esc(l.title)}</span></div>
+    <div class="detail">
+      <div>
+        <div class="gallery">
+          <div class="gallery__main"><img id="main-img" src="${esc(images[0])}" alt="${esc(l.title)}" onerror="this.src='${PLACEHOLDER}'"></div>
+          ${images.length > 1 ? `<div class="gallery__thumbs">${images.map((src, i) => `<button class="${i === 0 ? "is-active" : ""}" data-src="${esc(src)}"><img src="${esc(src)}" alt=""></button>`).join("")}</div>` : ""}
+        </div>
+        <div class="detail-desc">
+          <h3>وصف الإعلان</h3>
+          <div class="body">${esc(l.description || "مفيش وصف مكتوب.")}</div>
+          ${attrs.length ? `<div class="detail-facts" style="margin-top:14px">${attrs.map(([k, v]) => `<span class="fact"><b>${esc(k)}:</b> ${esc(v)}</span>`).join("")}</div>` : ""}
+          <div class="detail-facts" style="margin-top:12px">
+            <span class="fact">👁 ${num(l.views)} مشاهدة</span>
+            <span class="fact">🕒 ${esc(timeAgo(l.created_at))}</span>
+            <span class="fact">رقم الإعلان: ${l.id}</span>
+          </div>
+        </div>
+      </div>
+      <aside class="detail-panel">
+        <div class="detail-price">${money(l.price, l.is_negotiable)}</div>
+        <h1 class="detail-title">${esc(l.title)}</h1>
+        <div class="detail-facts">
+          <span class="fact">📦 ${esc(condMap[l.condition] || "مستعمل")}</span>
+          <span class="fact">📍 ${esc(l.governorate)}${l.city ? " - " + esc(l.city) : ""}</span>
+        </div>
+        <div class="seller">
+          <div class="avatar">${esc((seller && seller.full_name ? seller.full_name : "ب").trim().charAt(0))}</div>
+          <div><b>${esc((seller && seller.full_name) || "بائع")}</b><span>${seller ? `${num(seller.listings_count)} إعلان • عضو منذ ${new Date(seller.created_at).toLocaleDateString("ar-EG", { month: "long", year: "numeric" })}` : ""}</span></div>
+        </div>
+        <div class="phone-reveal">
+          <div id="phone-box"><button class="btn btn--amber btn--block" id="reveal">📞 إظهار رقم الموبايل</button></div>
+          <div class="detail-side-actions">
+            <button class="btn btn--block ${isFav ? "" : "btn--ghost"}" id="fav-toggle">${isFav ? "❤️ في المفضلة" : "🤍 أضف للمفضلة"}</button>
+            <button class="btn btn--ghost btn--block" id="report-btn">⚠️ بلّغ عن الإعلان</button>
+          </div>
+          ${mine ? `<a class="btn btn--primary btn--block" style="margin-top:8px" href="#/edit/${l.id}">✏️ تعديل الإعلان</a>` : ""}
+        </div>
+      </aside>
+    </div>
+  </div>`;
+  $$(".gallery__thumbs button").forEach((b) => b.onclick = () => {
+    $("#main-img").src = b.dataset.src;
+    $$(".gallery__thumbs button").forEach((x) => x.classList.remove("is-active"));
+    b.classList.add("is-active");
+  });
+  $("#reveal").onclick = async () => {
+    const { data, error } = await sb.rpc("reveal_phone", { p_listing_id: l.id });
+    if (error || !data) { toast("مش قادرين نعرض الرقم دلوقتي", "err"); return; }
+    $("#phone-box").innerHTML = `<a class="phone-number" href="tel:${esc(data)}">${esc(data)}</a>
+      <a class="btn btn--block" style="margin-top:8px" href="https://wa.me/2${esc(String(data).replace(/\D/g, ""))}" target="_blank" rel="noopener">💬 واتساب</a>`;
+  };
+  $("#fav-toggle").onclick = async () => {
+    if (!state.user) { location.hash = "#/login"; return; }
+    await toggleFav(l.id);
+    const on = state.favs.has(Number(l.id));
+    $("#fav-toggle").textContent = on ? "❤️ في المفضلة" : "🤍 أضف للمفضلة";
+    $("#fav-toggle").classList.toggle("btn--ghost", !on);
+  };
+  $("#report-btn").onclick = () => openReport(l.id);
+}
+
+async function toggleFav(id) {
+  if (!state.user) return;
+  const has = state.favs.has(Number(id));
+  if (has) {
+    await sb.from("favorites").delete().eq("user_id", state.user.id).eq("listing_id", id);
+    state.favs.delete(Number(id));
+  } else {
+    const { error } = await sb.from("favorites").insert({ user_id: state.user.id, listing_id: id });
+    if (error) { toast("مش قادرين نضيف للمفضلة", "err"); return; }
+    state.favs.add(Number(id));
+  }
+  document.querySelectorAll(`[data-fav="${id}"]`).forEach((b) => {
+    const on = state.favs.has(Number(id));
+    b.classList.toggle("is-on", on);
+    b.querySelector("svg").setAttribute("fill", on ? "currentColor" : "none");
+  });
+}
+
+function openReport(listingId) {
+  const m = modal(`<h3>بلّغ عن الإعلان</h3><p class="sub">ساعدنا نحافظ على سوقنا آمن. البلاغ بيتراجع من فريق الإدارة.</p>
+    <div class="field"><label>سبب البلاغ</label><select class="select" id="rep-reason">
+      <option value="محتوى مخالف">محتوى مخالف</option>
+      <option value="سعر مضلل">سعر مضلل</option>
+      <option value="إعلان مكرر">إعلان مكرر</option>
+      <option value="احتيال أو نصب">احتيال أو نصب</option>
+      <option value="منتج ممنوع">منتج ممنوع</option>
+      <option value="أخرى">سبب آخر</option></select></div>
+    <div class="field"><label>تفاصيل (اختياري)</label><textarea class="textarea" id="rep-details" maxlength="500" placeholder="اشرح المشكلة بإيجاز..."></textarea></div>
+    <div class="modal-actions"><button class="btn" id="rep-cancel">إلغاء</button><button class="btn btn--danger" id="rep-send">إرسال البلاغ</button></div>`);
+  m.querySelector("#rep-cancel").onclick = closeModal;
+  m.querySelector("#rep-send").onclick = async () => {
+    if (!state.user) { closeModal(); location.hash = "#/login"; return; }
+    const reason = m.querySelector("#rep-reason").value;
+    const details = m.querySelector("#rep-details").value.trim().slice(0, 500);
+    const btn = m.querySelector("#rep-send"); btn.disabled = true; btn.textContent = "جاري الإرسال...";
+    const { error } = await sb.from("reports").insert({ listing_id: listingId, reporter_id: state.user.id, reason, details });
+    if (error) { toast("البلاغ مابعتش، جرّب تاني", "err"); btn.disabled = false; btn.textContent = "إرسال البلاغ"; return; }
+    closeModal(); toast("تم إرسال البلاغ، شكراً ليك ❤️", "ok");
+  };
+}
+
+/* ---------------- auth ---------------- */
+function pageLogin(next) {
+  $("#app").innerHTML = `<div class="auth-wrap"><div class="auth-card">
+    <h1>أهلاً بيك في سوقنا</h1>
+    <p class="sub">سجّل دخولك أو اعمل حساب جديد وابدأ تبيع وتشتري</p>
+    <div class="auth-tabs"><button class="is-active" id="tab-in">دخول</button><button id="tab-up">حساب جديد</button></div>
+    <form id="auth-form" novalidate>
+      <div class="field" id="f-name" style="display:none"><label>الاسم بالكامل</label><input class="input" name="full_name" autocomplete="name" maxlength="60"><div class="err">اكتب اسمك (3 حروف على الأقل)</div></div>
+      <div class="field"><label>البريد الإلكتروني</label><input class="input" name="email" type="email" required autocomplete="email" maxlength="120"><div class="err">بريد إلكتروني غير صحيح</div></div>
+      <div class="field"><label>كلمة السر</label><input class="input" name="password" type="password" required minlength="6" autocomplete="current-password" maxlength="72"><div class="err">كلمة السر 6 حروف على الأقل</div></div>
+      <div class="field" id="f-phone" style="display:none"><label>رقم الموبايل</label><input class="input" name="phone" inputmode="tel" placeholder="01xxxxxxxxx" maxlength="14"><div class="err">رقم مصري غير صحيح</div></div>
+      <button class="btn btn--primary btn--block" id="auth-submit" style="margin-top:6px">دخول</button>
+      <p class="hint" style="text-align:center;margin-top:12px"><a href="#" id="forgot" style="color:#0d3b32;font-weight:600">نسيت كلمة السر؟</a></p>
+    </form>
+  </div></div>`;
+  let mode = "in";
+  const setMode = (m) => {
+    mode = m;
+    $("#tab-in").classList.toggle("is-active", m === "in");
+    $("#tab-up").classList.toggle("is-active", m === "up");
+    $("#f-name").style.display = $("#f-phone").style.display = m === "up" ? "" : "none";
+    $("#auth-submit").textContent = m === "up" ? "اعمل حساب" : "دخول";
+  };
+  $("#tab-in").onclick = () => setMode("in");
+  $("#tab-up").onclick = () => setMode("up");
+  $("#forgot").onclick = async (e) => {
+    e.preventDefault();
+    const email = $("#auth-form").email.value.trim();
+    if (!email) { toast("اكتب بريدك الأول", "err"); return; }
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + "/#/login" });
+    toast(error ? "مش قادرين نبعت اللينك دلوقتي" : "بعتنا لينك استرجاع على بريدك", error ? "err" : "ok");
+  };
+  $("#auth-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const email = f.email.value.trim();
+    const password = f.password.value;
+    const btn = $("#auth-submit"); btn.disabled = true;
+    try {
+      if (mode === "up") {
+        const full_name = f.full_name.value.trim();
+        const phone = f.phone.value.trim();
+        if (full_name.length < 3) { toast("اكتب اسمك كامل", "err"); return; }
+        if (phone && !/^01[0-9]{9}$/.test(phone)) { toast("رقم الموبايل لازم يبقى مصري صحيح", "err"); return; }
+        const { error } = await sb.auth.signUp({ email, password, options: { data: { full_name, phone } } });
+        if (error) { toast(arErr(error.message), "err"); return; }
+        toast("تم إنشاء الحساب، أهلاً بيك! 🎉", "ok");
+      } else {
+        const { error } = await sb.auth.signInWithPassword({ email, password });
+        if (error) { toast(arErr(error.message), "err"); return; }
+      }
+      await afterAuth();
+      if (state.profile && state.profile.is_banned) {
+        await sb.auth.signOut(); state.user = null; state.profile = null;
+        toast("حسابك محظور، تواصل مع الدعم", "err");
+        return;
+      }
+      location.hash = next ? (next === "post" ? "#/post" : "#/" + next) : "#/my";
+    } finally { btn.disabled = false; }
+  };
+}
+function arErr(m = "") {
+  if (/Invalid login credentials/i.test(m)) return "البريد أو كلمة السر غلط";
+  if (/already registered/i.test(m)) return "البريد ده مسجل قبل كده، جرّب تدخل";
+  if (/Password should be/i.test(m)) return "كلمة السر ضعيفة، 6 حروف على الأقل";
+  if (/rate limit|too many/i.test(m)) return "محاولات كتير، استنى شوية وجرّب تاني";
+  return "حصلت مشكلة، جرّب تاني";
+}
+
+/* ---------------- post / edit ---------------- */
+async function pagePost(editId) {
+  if (!state.user) { location.hash = "#/login?next=post"; return; }
+  await loadProfile();
+  if (state.profile && state.profile.is_banned) {
+    $("#app").innerHTML = `<div class="container"><section class="section">${emptyState("حسابك موقوف", "مش مسموح تنشر إعلانات دلوقتي. تواصل مع الدعم لو فيه مشكلة.")}</section></div>`;
+    return;
+  }
+  let existing = null;
+  if (editId) {
+    const { data } = await sb.from("listings").select("*").eq("id", editId).maybeSingle();
+    if (!data || data.user_id !== state.user.id) { toast("الإعلان مش بتاعك", "err"); location.hash = "#/my"; return; }
+    existing = data;
+  }
+  const cats = state.cats;
+  const selCat = existing ? existing.category_id : (cats[0] && cats[0].id);
+  $("#app").innerHTML = `<div class="container form-wrap">
+    <div class="breadcrumb"><a href="#/">الرئيسية</a><span>/</span><span>${editId ? "تعديل إعلان" : "أضف إعلان"}</span></div>
+    <div class="section__head" style="margin-top:14px"><div><h2>${editId ? "تعديل الإعلان" : "اعرض حاجتك للبيع"}</h2><p>املأ البيانات بدقة عشان تبيع أسرع</p></div></div>
+    <form class="card-panel" id="post-form" novalidate>
+      <div class="field"><label>صور الإعلان</label>
+        <div class="upload" id="drop"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0 4 4m-4-4L8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <b>اضغط لاختيار الصور</b><span>حتى ${SITE.maxImages} صور، JPG أو PNG، أقصى ${SITE.maxImageMB} ميجا للصورة</span></div>
+        <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp" multiple hidden>
+        <div class="thumbs" id="thumbs"></div><div class="err" id="img-err">أقصى عدد ${SITE.maxImages} صور</div>
+      </div>
+      <div class="field"><label>عنوان الإعلان *</label><input class="input" name="title" maxlength="80" required placeholder="مثال: آيفون 13 برو 128 جيجا بحالة ممتازة" value="${esc(existing ? existing.title : "")}"><div class="err">العنوان لازم 5 حروف على الأقل</div></div>
+      <div class="row-2">
+        <div class="field"><label>القسم *</label><select class="select" name="category_id" id="cat-sel">${cats.map((c) => `<option value="${c.id}" ${String(c.id) === String(selCat) ? "selected" : ""}>${esc(c.icon)} ${esc(c.name)}</option>`).join("")}</select></div>
+        <div class="field"><label>الحالة *</label><select class="select" name="condition">
+          <option value="used" ${existing && existing.condition === "used" ? "selected" : ""}>مستعمل</option>
+          <option value="like_new" ${existing && existing.condition === "like_new" ? "selected" : ""}>كسر زيرو</option>
+          <option value="new" ${existing && existing.condition === "new" ? "selected" : ""}>جديد</option></select></div>
+      </div>
+      <div id="extra-fields"></div>
+      <div class="row-2">
+        <div class="field"><label>السعر (جنيه) *</label><input class="input" name="price" type="number" min="0" step="1" required placeholder="0" value="${existing ? existing.price : ""}"><div class="err">اكتب سعر صحيح</div></div>
+        <div class="field"><label>&nbsp;</label><label style="display:flex;align-items:center;gap:8px;font-weight:500;font-size:14px"><input type="checkbox" name="is_negotiable" ${existing && existing.is_negotiable ? "checked" : ""}> السعر قابل للتفاوض</label></div>
+      </div>
+      <div class="row-2">
+        <div class="field"><label>المحافظة *</label><select class="select" name="governorate">${GOVERNORATES.map((g) => `<option ${((existing && existing.governorate) || (state.profile && state.profile.governorate)) === g ? "selected" : ""}>${esc(g)}</option>`).join("")}</select></div>
+        <div class="field"><label>المدينة / المنطقة</label><input class="input" name="city" maxlength="40" placeholder="مثال: بيلا" value="${esc((existing && existing.city) || (state.profile && state.profile.city) || "")}"></div>
+      </div>
+      <div class="field"><label>رقم الموبايل للتواصل *</label><input class="input" name="phone" inputmode="tel" maxlength="14" required placeholder="01xxxxxxxxx" value="${esc((existing && existing.phone) || (state.profile && state.profile.phone) || "")}"><div class="err">رقم مصري غير صحيح</div></div>
+      <div class="field"><label>وصف الإعلان *</label><textarea class="textarea" name="description" maxlength="2000" required placeholder="اكتب تفاصيل الحاجة: حالتها، سبب البيع، أي ملاحظات...">${esc(existing ? existing.description : "")}</textarea><div class="err">الوصف لازم 15 حرف على الأقل</div></div>
+      <button class="btn btn--primary btn--block" id="submit-post" type="submit">${editId ? "حفظ التعديلات" : "انشر الإعلان"}</button>
+      <p class="hint" style="text-align:center;margin-top:10px">الإعلان بيتراجع من الإدارة قبل ما يظهر للجميع (عادةً في أقل من ساعة)</p>
+    </form></div>`;
+
+  let files = [];
+  if (existing && existing.images) files = existing.images.map((u) => ({ url: u }));
+  const drawThumbs = () => {
+    $("#thumbs").innerHTML = files.map((f, i) => `<div class="thumb"><img src="${esc(f.url || f.preview)}" alt=""><button type="button" data-i="${i}">×</button></div>`).join("");
+    $$("#thumbs button").forEach((b) => b.onclick = () => { files.splice(Number(b.dataset.i), 1); drawThumbs(); });
+  };
+  drawThumbs();
+  const addFiles = (list) => {
+    for (const f of list) {
+      if (files.length >= SITE.maxImages) { toast(`أقصى ${SITE.maxImages} صور`, "err"); break; }
+      if (!/^image\/(jpeg|png|webp)$/.test(f.type)) { toast("نوع الصورة مش مدعوم", "err"); continue; }
+      if (f.size > SITE.maxImageMB * 1024 * 1024) { toast("الصورة كبيرة أوي", "err"); continue; }
+      files.push({ file: f, preview: URL.createObjectURL(f) });
+    }
+    drawThumbs();
+  };
+  $("#drop").onclick = () => $("#file-input").click();
+  $("#file-input").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
+  $("#drop").addEventListener("dragover", (e) => { e.preventDefault(); });
+  $("#drop").addEventListener("drop", (e) => { e.preventDefault(); addFiles(e.dataTransfer.files); });
+
+  const renderExtra = () => {
+    const c = cats.find((x) => String(x.id) === String($("#cat-sel").value));
+    const fields = (c && Array.isArray(c.fields)) ? c.fields : [];
+    $("#extra-fields").innerHTML = fields.length ? `<div class="row-2">${fields.map((f) => {
+      const val = existing && existing.attributes ? (existing.attributes[f.label] || "") : "";
+      if (f.type === "select") return `<div class="field"><label>${esc(f.label)}</label><select class="select" data-attr="${esc(f.label)}">${(f.options || []).map((o) => `<option ${o === val ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
+      return `<div class="field"><label>${esc(f.label)}</label><input class="input" data-attr="${esc(f.label)}" value="${esc(val)}" maxlength="60"></div>`;
+    }).join("")}</div>` : "";
+  };
+  renderExtra();
+  $("#cat-sel").onchange = renderExtra;
+
+  $("#post-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const errs = [];
+    const title = f.title.value.trim();
+    const description = f.description.value.trim();
+    const price = f.price.value === "" ? NaN : Number(f.price.value);
+    const phone = f.phone.value.trim();
+    if (title.length < 5) errs.push(f.title);
+    if (description.length < 15) errs.push(f.description);
+    if (!Number.isFinite(price) || price < 0 || price > 99999999) errs.push(f.price);
+    if (!/^01[0-9]{9}$/.test(phone)) errs.push(f.phone);
+    $$("#post-form .field").forEach((el) => el.classList.remove("has-err"));
+    if (errs.length) { errs.forEach((el) => el.closest(".field").classList.add("has-err")); toast("راجع البيانات المطلوبة", "err"); return; }
+
+    const btn = $("#submit-post"); btn.disabled = true; btn.textContent = "جاري النشر...";
+    try {
+      const urls = [];
+      for (const item of files) {
+        if (item.url) { urls.push(item.url); continue; }
+        const ext = (item.file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5);
+        const path = `${state.user.id}/${crypto.randomUUID()}.${ext}`;
+        const { error } = await sb.storage.from("listing-images").upload(path, item.file, { cacheControl: "3600", upsert: false, contentType: item.file.type });
+        if (error) { toast("فشل رفع صورة، جرّب تاني", "err"); btn.disabled = false; btn.textContent = "انشر الإعلان"; return; }
+        const { data } = sb.storage.from("listing-images").getPublicUrl(path);
+        urls.push(data.publicUrl);
+      }
+      const attributes = {};
+      $$("#extra-fields [data-attr]").forEach((el) => { const v = el.value.trim(); if (v) attributes[el.dataset.attr] = v; });
+      const payload = {
+        title, description, price,
+        is_negotiable: f.is_negotiable.checked,
+        condition: f.condition.value,
+        category_id: Number(f.category_id.value),
+        governorate: f.governorate.value,
+        city: f.city.value.trim().slice(0, 40),
+        phone, images: urls, attributes,
+        status: editId ? (existing.status === "rejected" ? "pending" : existing.status) : "pending"
+      };
+      if (editId) {
+        const { error } = await sb.from("listings").update(payload).eq("id", editId);
+        if (error) throw error;
+        toast("تم حفظ التعديلات ✅", "ok");
+        location.hash = `#/l/${editId}`;
+      } else {
+        const { data, error } = await sb.from("listings").insert({ ...payload, user_id: state.user.id }).select("id").single();
+        if (error) throw error;
+        toast("إعلانك اتنشر وهو دلوقتي في المراجعة ✅", "ok");
+        location.hash = `#/l/${data.id}`;
+      }
+    } catch (err) {
+      console.error(err);
+      toast("مش قادرين ننشر الإعلان، جرّب تاني", "err");
+    } finally { btn.disabled = false; btn.textContent = editId ? "حفظ التعديلات" : "انشر الإعلان"; }
+  };
+}
+
+/* ---------------- my listings / favourites / profile ---------------- */
+async function pageMy() {
+  if (!state.user) { location.hash = "#/login"; return; }
+  await loadProfile();
+  const app = $("#app");
+  app.innerHTML = `<div class="container"><div class="section">
+    <div class="section__head"><div><h2>إعلاناتي</h2><p>كل الإعلانات اللي نشرتها</p></div><a class="btn btn--primary btn--sm" href="#/post">+ إعلان جديد</a></div>
+    <div id="my-grid">${gridSkeleton(4)}</div></div></div>`;
+  const { rows } = await queryListings({ userId: state.user.id, status: ["active", "pending", "sold", "rejected"], limit: 100, sort: "new" });
+  const st = { active: `<span class="pill pill--ok">منشور</span>`, pending: `<span class="pill pill--warn">قيد المراجعة</span>`, sold: `<span class="pill pill--muted">تم البيع</span>`, rejected: `<span class="pill pill--bad">مرفوض</span>` };
+  $("#my-grid").innerHTML = rows.length ? `<div class="grid">${rows.map((l) => `
+    <div style="position:relative">${cardHTML(l)}
+      <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
+        ${st[l.status] || ""}
+        <a class="btn btn--sm" href="#/edit/${l.id}" style="flex:1">تعديل</a>
+        ${l.status === "active" ? `<button class="btn btn--sm" data-sold="${l.id}">تم البيع</button>` : ""}
+        <button class="btn btn--sm btn--danger" data-del="${l.id}">حذف</button>
+      </div>
+      ${l.status === "rejected" ? `<p class="hint" style="color:#a32b18;margin-top:4px">السبب: ${esc(l.rejection_reason || "غير محدد")}</p>` : ""}
+    </div>`).join("")}</div>`
+    : emptyState("لسه ماعندكش إعلانات", "ابدأ بيع حاجة مستغني عنها دلوقتي.", `<a class="btn btn--primary" href="#/post">أضف إعلانك الأول</a>`);
+  $$("[data-del]").forEach((b) => b.onclick = async () => {
+    if (!confirm("متأكد إنك عايز تحذف الإعلان؟")) return;
+    const { error } = await sb.from("listings").delete().eq("id", b.dataset.del);
+    if (error) { toast("مش قادرين نحذف", "err"); return; }
+    toast("تم حذف الإعلان", "ok"); pageMy();
+  });
+  $$("[data-sold]").forEach((b) => b.onclick = async () => {
+    const { error } = await sb.from("listings").update({ status: "sold" }).eq("id", b.dataset.sold);
+    if (error) { toast("مش قادرين نحدّث", "err"); return; }
+    toast("مبروك على البيع 🎉", "ok"); pageMy();
+  });
+}
+
+async function pageFavourites() {
+  if (!state.user) { location.hash = "#/login"; return; }
+  const app = $("#app");
+  app.innerHTML = `<div class="container"><div class="section"><div class="section__head"><div><h2>المفضلة</h2><p>الإعلانات اللي حفظتها</p></div></div><div id="fav-grid">${gridSkeleton(4)}</div></div></div>`;
+  const { data } = await sb.from("favorites").select("listing_id, listings(" + LISTING_SELECT + ")").order("created_at", { ascending: false });
+  const rows = (data || []).map((r) => r.listings).filter(Boolean);
+  $("#fav-grid").innerHTML = rows.length ? `<div class="grid">${rows.map(cardHTML).join("")}</div>`
+    : emptyState("مفيش حاجة في المفضلة", "اضغط على القلب في أي إعلان عشان تحفظه هنا.", `<a class="btn btn--primary" href="#/search">اتفرج على الإعلانات</a>`);
+}
+
+async function pageProfile() {
+  if (!state.user) { location.hash = "#/login"; return; }
+  const p = (await loadProfile()) || {};
+  $("#app").innerHTML = `<div class="container form-wrap">
+    <div class="section__head"><div><h2>حسابي</h2><p>${esc(state.user.email || "")}</p></div>
+      ${p.is_admin ? `<a class="btn btn--primary btn--sm" href="/admin.html">لوحة التحكم</a>` : ""}</div>
+    <form class="card-panel" id="prof-form">
+      <div class="row-2">
+        <div class="field"><label>الاسم بالكامل</label><input class="input" name="full_name" maxlength="60" value="${esc(p.full_name || "")}"></div>
+        <div class="field"><label>رقم الموبايل</label><input class="input" name="phone" maxlength="14" inputmode="tel" value="${esc(p.phone || "")}"></div>
+      </div>
+      <div class="row-2">
+        <div class="field"><label>المحافظة</label><select class="select" name="governorate"><option value="">—</option>${GOVERNORATES.map((g) => `<option ${g === p.governorate ? "selected" : ""}>${esc(g)}</option>`).join("")}</select></div>
+        <div class="field"><label>المدينة / المنطقة</label><input class="input" name="city" maxlength="40" value="${esc(p.city || "")}"></div>
+      </div>
+      <button class="btn btn--primary" type="submit">حفظ التغييرات</button>
+    </form>
+    <div class="card-panel" style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <a class="btn btn--sm" href="#/my">إعلاناتي</a><a class="btn btn--sm" href="#/favourites">المفضلة</a>
+      <button class="btn btn--sm btn--danger" id="logout" style="margin-inline-start:auto">تسجيل الخروج</button>
+    </div>
+  </div>`;
+  $("#prof-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const phone = f.phone.value.trim();
+    if (phone && !/^01[0-9]{9}$/.test(phone)) { toast("رقم الموبايل غير صحيح", "err"); return; }
+    const { error } = await sb.from("profiles").update({ full_name: f.full_name.value.trim().slice(0, 60), phone, governorate: f.governorate.value, city: f.city.value.trim().slice(0, 40) }).eq("id", state.user.id);
+    if (error) { toast("مش قادرين نحفظ", "err"); return; }
+    toast("تم الحفظ ✅", "ok"); await loadProfile(); paintChrome();
+  };
+  $("#logout").onclick = async () => { await sb.auth.signOut(); state.user = null; state.profile = null; state.favs = new Set(); toast("تم تسجيل الخروج", "ok"); location.hash = "#/"; };
+}
+
+/* ---------------- router ---------------- */
+async function afterAuth() {
+  const { data: { user } } = await sb.auth.getUser();
+  state.user = user || null;
+  if (user) { await loadProfile(); await loadFavs(); }
+  paintChrome();
+}
+
+async function route() {
+  const raw = location.hash.slice(1) || "/";
+  const [path, qs] = raw.split("?");
+  const params = new URLSearchParams(qs || "");
+  window.scrollTo({ top: 0 });
+  paintChrome();
+  const seg = path.split("/").filter(Boolean);
+  try {
+    if (!seg.length) return await pageHome();
+    if (seg[0] === "c" && seg[1]) return await pageCategory(seg[1]);
+    if (seg[0] === "search") return await pageSearch(params);
+    if (seg[0] === "l" && seg[1]) return await pageListing(seg[1]);
+    if (seg[0] === "post") return await pagePost();
+    if (seg[0] === "edit" && seg[1]) return await pagePost(seg[1]);
+    if (seg[0] === "my") return await pageMy();
+    if (seg[0] === "favourites") return await pageFavourites();
+    if (seg[0] === "profile") return await pageProfile();
+    if (seg[0] === "login") return pageLogin(params.get("next"));
+    $("#app").innerHTML = `<div class="container"><section class="section">${emptyState("الصفحة مش موجودة", "يمكن الرابط قديم أو فيه خطأ.", `<a class="btn btn--primary" href="#/">الرئيسية</a>`)}</section></div>`;
+  } catch (err) {
+    console.error(err);
+    $("#app").innerHTML = `<div class="container"><section class="section">${emptyState("حصلت مشكلة", "جرّب تعمل تحديث للصفحة.", `<a class="btn" href="#/">الرئيسية</a>`)}</section></div>`;
+  }
+}
+
+/* ---------------- boot ---------------- */
+(async function boot() {
+  await Promise.all([loadCategories(), loadSettings()]);
+  await afterAuth();
+  await route();
+  window.addEventListener("hashchange", route);
+  sb.auth.onAuthStateChange(async (evt) => {
+    if (evt === "SIGNED_OUT") { state.user = null; state.profile = null; state.favs = new Set(); paintChrome(); }
+  });
+  document.addEventListener("click", (e) => {
+    const fav = e.target.closest("[data-fav]");
+    if (fav) { e.preventDefault(); toggleFav(fav.dataset.fav); }
+  });
+})();

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>لوحة التحكم | سوقنا</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#072a24">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=Reem+Kufi:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body class="admin-body">
+<div class="admin-mobile-bar">
+  <button class="icon-btn" id="menu-btn" aria-label="القائمة" style="background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.2);color:#fff">
+    <svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <a href="/admin.html" class="logo" style="gap:8px">
+    <svg viewBox="0 0 48 48" fill="none" width="26" height="26"><rect x="2" y="2" width="44" height="44" rx="13" fill="#FFB020"/><path d="M12 35V21.5C12 14.6 17.4 9 24 9s12 5.6 12 12.5V35" stroke="#072A24" stroke-width="3.6" stroke-linecap="round"/><path d="M18.5 35v-9.5a5.5 5.5 0 0 1 11 0V35" stroke="#072A24" stroke-width="3.6" stroke-linecap="round"/></svg>
+    <span class="logo-word" style="font-size:17px">سوقنا<small>ADMIN</small></span>
+  </a>
+</div>
+<div class="admin-shell">
+  <aside class="admin-side" id="side">
+    <a href="/admin.html" class="logo">
+      <svg viewBox="0 0 48 48" fill="none"><rect x="2" y="2" width="44" height="44" rx="13" fill="#FFB020"/><path d="M12 35V21.5C12 14.6 17.4 9 24 9s12 5.6 12 12.5V35" stroke="#072A24" stroke-width="3.6" stroke-linecap="round"/><path d="M18.5 35v-9.5a5.5 5.5 0 0 1 11 0V35" stroke="#072A24" stroke-width="3.6" stroke-linecap="round"/></svg>
+      <span class="logo-word">سوقنا<small>ADMIN</small></span>
+    </a>
+    <nav class="admin-nav" id="nav"></nav>
+    <div style="margin-top:auto;padding-top:14px;border-top:1px solid rgba(255,255,255,.1)">
+      <a href="/" style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:rgba(255,255,255,.7);padding:8px 12px">← رجوع للموقع</a>
+      <button id="logout" style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:rgba(255,255,255,.7);padding:8px 12px;background:none;border:0;cursor:pointer;width:100%">تسجيل الخروج</button>
+    </div>
+  </aside>
+  <main class="admin-main" id="view"></main>
+</div>
+<div class="toast-wrap" id="toasts" aria-live="polite"></div>
+<div id="modal-root"></div>
+<script type="module" src="/assets/js/admin.js"></script>
+</body>
+</html>
