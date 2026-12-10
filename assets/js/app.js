@@ -62,7 +62,7 @@ async function loadFavs() {
 }
 async function loadProfile() {
   if (!state.user) { state.profile = null; return null; }
-  const { data } = await sb.from("profiles").select("id,email,full_name,phone,governorate,city,is_admin,is_banned,banned_until,ban_reason,is_merchant,shop_name,merchant_since,merchant_activity,merchant_category_id,created_at").eq("id", state.user.id).maybeSingle();
+  const { data } = await sb.from("profiles").select("id,email,full_name,phone,governorate,city,is_admin,is_banned,banned_until,ban_reason,is_merchant,shop_name,merchant_since,merchant_activity,merchant_category_id,avatar_url,created_at").eq("id", state.user.id).maybeSingle();
   state.profile = data || null;
   return state.profile;
 }
@@ -268,9 +268,11 @@ function paintChrome() {
   if (state.user) {
     const nm = (state.profile && state.profile.full_name) || "حسابي";
     acct.querySelector(".label").textContent = nm.split(" ")[0];
-    acct.onclick = () => (location.hash = "#/my");
+    acct.setAttribute("aria-label", "حسابي");
+    acct.onclick = () => (location.hash = "#/profile");
   } else {
     acct.querySelector(".label").textContent = "دخول";
+    acct.setAttribute("aria-label", "تسجيل الدخول");
     acct.onclick = () => (location.hash = "#/login");
   }
   const ha = $(".header-actions");
@@ -432,6 +434,54 @@ function humanLeft(date) {
   return `${num(m)} دقيقة`;
 }
 
+function reviewStars(value) {
+  const count=Math.round(Number(value)||0);
+  return `<span class="review-stars" aria-hidden="true">${"★".repeat(count)}${"☆".repeat(5-count)}</span>`;
+}
+async function renderListingReviews(listing, root, page=0) {
+  if(!root?.isConnected) return;
+  const per=8, start=page*per;
+  const me=state.user?.id;
+  const mine=me && me===listing.user_id;
+  const [summary,entries,own]=await Promise.all([
+    sb.rpc("listing_review_summary",{p_id:listing.id}).single(),
+    sb.from("listing_reviews").select("reviewer_id,rating,comment,updated_at").eq("listing_id",listing.id).order("updated_at",{ascending:false}).order("reviewer_id").range(start,start+per-1),
+    me&&!mine ? sb.from("listing_reviews").select("rating,comment").eq("listing_id",listing.id).eq("reviewer_id",me).maybeSingle() : Promise.resolve({data:null})
+  ]);
+  if(!root.isConnected)return;
+  if(summary.error||entries.error||own.error){root.innerHTML='<div class="card-panel"><h2>التقييمات والتعليقات</h2><p>مش قادرين نحمّل التقييمات دلوقتي.</p><button type="button" class="btn" data-review-retry>جرّب تاني</button></div>';root.querySelector('[data-review-retry]').onclick=()=>renderListingReviews(listing,root,page);return;}
+  const rows=entries.data||[], totals=summary.data||{}, existing=own.data;
+  const identities=rows.length ? await sb.from("sellers_public").select("id,full_name,avatar_url").in("id",[...new Set(rows.map(x=>x.reviewer_id))]) : {data:[]};
+  if(!root.isConnected)return;
+  const people=Object.fromEntries((identities.data||[]).map(x=>[x.id,x]));
+  root.innerHTML=`<div class="card-panel"><div class="review-head"><div><h2>التقييمات والتعليقات</h2><p>آراء أعضاء سوقنا عن الإعلان. الشراء مش متحقق منه.</p></div><div class="review-score">${totals.rating_count ? `<strong><bdi>${Number(totals.average_rating).toFixed(1)} / 5</bdi></strong>${reviewStars(totals.average_rating)}<small>${num(totals.rating_count)} تقييم</small>` : '<small>مفيش تقييمات لسه</small>'}</div></div>
+  ${!me?`<p class="review-note"><a href="#/login?next=l/${Number(listing.id)}">سجّل دخولك</a> عشان تقيّم أو تكتب تعليق.</p>` : mine ? '<p class="review-note">صاحب الإعلان ما يقدرش يقيّم إعلانه.</p>' : `<form class="review-form"><fieldset><legend>${existing?"عدّل تقييمك أو تعليقك":"قيّم الإعلان أو اكتب تعليق"}</legend><div class="rating-options">${[1,2,3,4,5].map(n=>`<label><input name="rating" type="radio" value="${n}" ${existing?.rating===n?"checked":""}><span aria-hidden="true">★</span><span class="sr-only">${n} من 5</span></label>`).join("")}<button class="review-clear" type="button">بدون نجوم</button></div><label class="field">تعليقك<textarea class="textarea" name="comment" maxlength="600" rows="3" placeholder="احكي تجربتك من غير بيانات شخصية">${esc(existing?.comment||"")}</textarea></label></fieldset><div class="review-actions"><button class="btn btn--primary" type="submit">${existing?"حفظ التعديل":"انشر رأيك"}</button>${existing?'<button class="btn" type="button" data-own-review-delete>احذف رأيي</button>':''}</div><p class="hint" aria-live="polite"></p></form>`}
+  <div class="review-list">${rows.length?rows.map(r=>{const person=people[r.reviewer_id];return `<article><div class="review-author">${avatarHTML(person)}<div>${person?`<a href="#/shop/${esc(r.reviewer_id)}">${esc(person.full_name||"عضو سوقنا")}</a>`:'<b>عضو سوقنا</b>'}<small>${esc(timeAgo(r.updated_at))}</small></div>${r.rating?`<b class="review-row-rating" aria-label="${r.rating} من 5">${reviewStars(r.rating)}</b>`:""}</div>${r.comment?`<p class="review-comment">${esc(r.comment)}</p>`:""}${state.profile?.is_admin&&r.reviewer_id!==me?`<button class="btn btn--sm" type="button" data-admin-review-delete="${esc(r.reviewer_id)}">احذف التعليق والتقييم</button>`:""}</article>`;}).join(""):'<p class="review-note">لسه مفيش تعليقات أو تقييمات على الإعلان.</p>'}</div>
+  ${totals.entry_count>per?`<div class="review-actions">${page?'<button class="btn btn--sm" data-review-page="-1">السابق</button>':''}${start+per<totals.entry_count?'<button class="btn btn--sm" data-review-page="1">تعليقات أقدم</button>':''}</div>`:''}</div>`;
+  root.querySelectorAll('[data-review-page]').forEach(b=>b.onclick=()=>renderListingReviews(listing,root,page+Number(b.dataset.reviewPage)));
+  const form=root.querySelector('.review-form');
+  if(form){
+    form.querySelector('.review-clear').onclick=()=>form.querySelectorAll('input[name="rating"]').forEach(r=>r.checked=false);
+    form.onsubmit=async event=>{
+      event.preventDefault();const button=form.querySelector('[type="submit"]'), message=form.querySelector('[aria-live]');
+      const comment=form.elements.comment.value.trim(), rating=Number(form.elements.rating.value)||null;
+      if((!comment&&!rating)||(comment&&comment.length<2)){message.textContent='اختار عدد النجوم أو اكتب تعليق من حرفين على الأقل.';return;}
+      button.disabled=true;message.textContent='جاري الحفظ…';
+      const payload={rating,comment};
+      const result=existing?await sb.from('listing_reviews').update(payload).eq('listing_id',listing.id).eq('reviewer_id',me).select('listing_id').single():await sb.from('listing_reviews').insert({...payload,listing_id:listing.id}).select('listing_id').single();
+      if(result.error){message.textContent='رأيك ما اتحفظش. حدّث الصفحة وحاول تاني.';button.disabled=false;return;}
+      toast('رأيك اتحفظ','ok');await renderListingReviews(listing,root);
+    };
+  }
+  const remove=async (reviewer,b)=>{
+    if(!window.confirm('تمسح التعليق والتقييم؟'))return;
+    b.disabled=true;const {error}=await sb.from('listing_reviews').delete().eq('listing_id',listing.id).eq('reviewer_id',reviewer).select('listing_id').single();
+    if(error){b.disabled=false;toast('مش قادرين نحذف الرأي','err');return;} await renderListingReviews(listing,root);
+  };
+  const ownDelete=root.querySelector('[data-own-review-delete]'); if(ownDelete) ownDelete.onclick=()=>remove(me,ownDelete);
+  root.querySelectorAll('[data-admin-review-delete]').forEach(b=>b.onclick=()=>remove(b.dataset.adminReviewDelete,b));
+}
+
 async function pageListing(id) {
   const app = $("#app");
   app.innerHTML = `<div class="container"><section class="section">${gridSkeleton(1)}</section></div>`;
@@ -441,7 +491,7 @@ async function pageListing(id) {
     return;
   }
   const [{ data: seller }, more] = await Promise.all([
-    sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since,merchant_activity").eq("id", l.user_id).maybeSingle(),
+    sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since,merchant_activity,avatar_url").eq("id", l.user_id).maybeSingle(),
     queryListings({ userId: l.user_id, limit: 8 })
   ]);
   const mine = state.user && state.user.id === l.user_id;
@@ -473,6 +523,7 @@ async function pageListing(id) {
             <span class="fact">رقم الإعلان: ${l.id}</span>
           </div>
         </div>
+        <section class="reviews" id="listing-reviews" aria-label="تقييمات وتعليقات" ${!["active","sold"].includes(l.status) ? "hidden" : ""}></section>
         ${others.length ? `<section class="section">
           <div class="section__head"><div><h2>إعلانات تانية من ${esc((seller && (seller.shop_name || seller.full_name)) || "نفس البائع")}</h2></div>${merchant ? `<a class="link-more" href="#/shop/${esc(l.user_id)}">المتجر كامل ←</a>` : ""}</div>
           <div class="grid">${others.map(cardHTML).join("")}</div>
@@ -488,11 +539,11 @@ async function pageListing(id) {
         </div>
         ${l.listing_kind === "service" ? `<div class="detail-facts"><span class="fact">المنطقة: ${esc(l.service_area)}</span><span class="fact">${esc(PRICE_TYPE[l.service_price_type])}</span><span class="fact">المواعيد: ${esc(l.service_availability)}</span></div>` : ""}
         <div class="seller">
-          <div class="avatar">${esc((seller && seller.full_name ? seller.full_name : "ب").trim().charAt(0))}</div>
+          ${avatarHTML(seller)}
           <div class="seller__info">
             <b>${esc((seller && (seller.shop_name || seller.full_name)) || "بائع")} ${merchant ? `<span class="tag tag--merchant">متجر موثّق</span>` : ""}</b>
             <span>${seller ? `${num(seller.listings_count)} إعلان • عضو منذ ${new Date(seller.created_at).toLocaleDateString("ar-EG", { month: "long", year: "numeric" })}` : ""}</span>
-            ${merchant ? `<a class="seller__shop" href="#/shop/${esc(l.user_id)}">زيارة المتجر ←</a>` : ""}
+            ${seller ? `<a class="seller__shop" href="#/shop/${esc(l.user_id)}">${merchant ? "زيارة المتجر" : "بروفايل البائع"} ←</a>` : ""}
           </div>
         </div>
         <div class="map-hint"><svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="10" r="2.4" stroke="currentColor" stroke-width="1.8"/></svg><span>${esc(l.governorate)}${l.city ? " — " + esc(l.city) : ""}</span></div>
@@ -511,6 +562,8 @@ async function pageListing(id) {
     <div class="sticky-contact__price">${servicePrice(l)}</div>
     <button class="btn btn--amber" id="reveal-mobile">اتصل بالبائع</button>
   </div>`;
+
+  if (["active", "sold"].includes(l.status)) renderListingReviews(l, $("#listing-reviews"));
 
   let idx = 0;
   const show = (i) => {
@@ -921,18 +974,18 @@ async function pageMerchant() {
 async function pageShop(userId) {
   const app = $("#app");
   app.innerHTML = `<div class="container"><section class="section">${gridSkeleton(6)}</section></div>`;
-  const { data: seller } = await sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since,merchant_activity").eq("id", userId).maybeSingle();
+  const { data: seller } = await sb.from("sellers_public").select("id,full_name,governorate,city,listings_count,created_at,is_merchant,shop_name,merchant_since,merchant_activity,avatar_url").eq("id", userId).maybeSingle();
   if (!seller) { app.innerHTML = `<div class="container">${emptyState("المتجر مش موجود", "يمكن الحساب اتشال.", `<a class="btn" href="#/">الرئيسية</a>`)}</div>`; return; }
   const { rows, count } = await queryListings({ userId, limit: 48 });
   app.innerHTML = `<div class="container">
     <div class="shop-head">
-      <div class="avatar avatar--lg">${esc((seller.shop_name || seller.full_name || "م").trim().charAt(0))}</div>
+      ${avatarHTML(seller, true)}
       <div class="shop-head__info">
         <h1>${esc(seller.shop_name || seller.full_name || "متجر")} ${seller.is_merchant ? `<span class="tag tag--merchant">متجر موثّق</span>` : ""}</h1>
         <p>${seller.is_merchant ? `${esc(ACTIVITY[seller.merchant_activity] || ACTIVITY.goods)} • ` : ""}${num(count)} إعلان • عضو منذ ${new Date(seller.created_at).toLocaleDateString("ar-EG", { month: "long", year: "numeric" })}${seller.governorate ? " • " + esc(seller.governorate) : ""}</p>
       </div>
     </div>
-    <section class="section"><div class="section__head"><div><h2>إعلانات المتجر</h2></div></div>
+    <section class="section"><div class="section__head"><div><h2>${seller.is_merchant ? "إعلانات المتجر" : "إعلانات المستخدم"}</h2></div></div>
       ${rows.length ? `<div class="grid">${rows.map(cardHTML).join("")}</div>` : emptyState("مفيش إعلانات منشورة", "المتجر ده مفيش عنده إعلانات متاحة دلوقتي.")}
     </section></div>`;
   bindFavButtons();
@@ -1064,10 +1117,16 @@ async function pageFavourites() {
 async function pageProfile() {
   if (!state.user) { location.hash = "#/login"; return; }
   const p = (await loadProfile()) || {};
-  $("#app").innerHTML = `<div class="container form-wrap">
-    <div class="section__head"><div><h2>حسابي</h2><p>${esc(state.user.email || "")}</p></div>
+  const userId = state.user.id;
+  $("#app").innerHTML = `<div class="container form-wrap profile-page">
+    <div class="section__head"><div><h2>حسابي</h2><p>عدّل صورتك وبياناتك، أو سجّل خروج.</p></div>
       ${p.is_admin ? `<a class="btn btn--primary btn--sm" href="/admin.html">لوحة التحكم</a>` : ""}</div>
-    <form class="card-panel" id="prof-form">
+    <section class="card-panel profile-intro">
+      <div id="profile-avatar">${avatarHTML(p, true)}</div><div class="profile-intro__text"><h3>${esc(p.full_name || "حسابي")}</h3><p dir="ltr">${esc(state.user.email || "")}</p><span class="hint">البريد ورقم الموبايل مش ظاهرين في البروفايل العام.</span></div>
+      <div class="profile-photo-controls"><label class="btn btn--sm btn--primary" for="avatar-file">${p.avatar_url ? "غيّر صورتك" : "أضف صورتك"}</label><input class="avatar-file" type="file" id="avatar-file" accept="image/jpeg,image/png,image/webp" aria-label="صورة البروفايل"><button class="btn btn--sm" type="button" id="avatar-remove" ${p.avatar_url ? "" : "hidden"}>احذف الصورة</button></div>
+      <p class="hint profile-photo-note" id="avatar-note" aria-live="polite">الصورة بتظهر للناس في بروفايلك العام والتعليقات.</p>
+    </section>
+    <form class="card-panel" id="prof-form"><h3>بيانات الحساب</h3>
       <div class="row-2">
         <div class="field"><label>الاسم بالكامل</label><input class="input" name="full_name" maxlength="60" value="${esc(p.full_name || "")}"></div>
         <div class="field"><label>رقم الموبايل</label><input class="input" name="phone" maxlength="14" inputmode="tel" value="${esc(p.phone || "")}"></div>
@@ -1079,7 +1138,7 @@ async function pageProfile() {
       <button class="btn btn--primary" type="submit">حفظ التغييرات</button>
     </form>
     <div class="card-panel" style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-      <a class="btn btn--sm" href="#/my">إعلاناتي</a><a class="btn btn--sm" href="#/favourites">المفضلة</a>
+      <a class="btn btn--sm" href="#/shop/${esc(userId)}">بروفايلي العام</a><a class="btn btn--sm" href="#/my">إعلاناتي</a><a class="btn btn--sm" href="#/favourites">المفضلة</a>
       <button class="btn btn--sm btn--danger" id="logout" style="margin-inline-start:auto">تسجيل الخروج</button>
     </div>
   </div>`;
@@ -1092,7 +1151,59 @@ async function pageProfile() {
     if (error) { toast("مش قادرين نحفظ", "err"); return; }
     toast("تم الحفظ", "ok"); await loadProfile(); paintChrome();
   };
-  $("#logout").onclick = async () => { await fetch("/api/query", {method:"DELETE"}).catch(() => {}); await sb.auth.signOut(); state.user = null; state.profile = null; state.favs = new Set(); toast("تم تسجيل الخروج", "ok"); location.hash = "#/"; };
+  const fileInput = $("#avatar-file"), remove = $("#avatar-remove"), note = $("#avatar-note");
+  const avatarKey = `${userId}/avatar.webp`;
+  const setAvatar = async (path) => {
+    const {error} = await sb.from("profiles").update({avatar_url:path}).eq("id", userId).select("id").single();
+    if(error) throw error;
+    p.avatar_url = path;
+    $("#profile-avatar").innerHTML = avatarHTML(p, true);
+    remove.hidden = !path;
+  };
+  fileInput.onchange = async () => {
+    const file = fileInput.files[0]; if (!file) return;
+    fileInput.disabled = remove.disabled = true; note.textContent = "جاري حفظ الصورة…";
+    try {
+      const blob = await cropAvatar(file);
+      const {error} = await sb.storage.from("profile-avatars").upload(avatarKey, blob, {upsert:true,contentType:"image/webp",cacheControl:"60"});
+      if(error) throw error;
+      await setAvatar(`${avatarKey}?v=${Date.now()}`);
+      note.textContent = "اتحفظت صورتك وظهرت في البروفايل العام.";
+    } catch { note.textContent = "الصورة ما اتحفظتش. جرّب صورة JPG أو PNG أو WebP أقل من 8 ميجا."; }
+    finally { fileInput.value = ""; fileInput.disabled = remove.disabled = false; }
+  };
+  remove.onclick = async () => {
+    fileInput.disabled = remove.disabled = true;
+    try {
+      const {error} = await sb.storage.from("profile-avatars").remove([avatarKey]); if(error) throw error;
+      await setAvatar(null); note.textContent = "اتحذفت الصورة من البروفايل.";
+    } catch { note.textContent = "مش قادرين نحذف الصورة دلوقتي."; }
+    finally { fileInput.disabled = remove.disabled = false; }
+  };
+  $("#logout").onclick = async (e) => {
+    const button=e.currentTarget; button.disabled=true;
+    await fetch("/api/query", {method:"DELETE"}).catch(() => {});
+    const {error}=await sb.auth.signOut({scope:"local"});
+    if(error){button.disabled=false;toast("الخروج ما تمش. جرّب تاني.","err");return;}
+    state.user=null; state.profile=null; state.favs=new Set(); paintChrome(); location.hash="#/"; toast("تم تسجيل الخروج", "ok");
+  };
+}
+
+function avatarHTML(p, large=false) {
+  const path=p?.avatar_url || "";
+  const safePath=/^[a-f0-9-]{36}\/avatar\.webp\?v=[0-9]{10,17}$/.test(path) && path.startsWith(`${p.id}/`);
+  const initial=(p?.full_name || p?.shop_name || "س").trim().charAt(0) || "س";
+  return `<div class="avatar ${large ? "avatar--lg" : ""}"><span aria-hidden="true">${esc(initial)}</span>${safePath ? `<img src="${esc(SUPABASE_URL + "/storage/v1/object/public/profile-avatars/" + path)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</div>`;
+}
+async function cropAvatar(file) {
+  if(!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>8*1024*1024) throw Error("Unsupported avatar");
+  const image=await createImageBitmap(file);
+  try {
+    const c=document.createElement("canvas");c.width=c.height=384;
+    const size=Math.min(image.width,image.height);
+    c.getContext("2d").drawImage(image,(image.width-size)/2,(image.height-size)/2,size,size,0,0,384,384);
+    return await new Promise((ok,fail)=>c.toBlob((b)=>b?.type==="image/webp"?ok(b):fail(Error("Unsupported image format")),"image/webp",.84));
+  } finally { image.close(); }
 }
 
 /* ---------------- router ---------------- */
