@@ -305,15 +305,15 @@ async function pageHome() {
     queryListings({ limit: 10, sort: "views" })
   ]);
   const total = latest.count;
-  const featRows = featured.rows.length ? featured.rows : latest.rows.slice(0, 4);
+  const featRows = featured.rows;
   const heroCats = ["cars", "real-estate", "mobiles", "furniture"].map((sl) => state.cats.find((c) => c.slug === sl)).filter(Boolean);
   app.innerHTML = `
   <section class="hero">
     <div class="container hero__inner">
       <div class="hero__copy">
-        <span class="hero__eyebrow">سوق مصر الأول للبيع والشراء</span>
+        <span class="hero__eyebrow">سوق للبيع والشراء في مصر</span>
         <h1>كل اللي تحتاجه، <em>على بعد خطوة</em></h1>
-        <p class="sub">بيع واشتري في ${esc(state.settings.site_name || "سوقنا")} — سيارات، موبايلات، عقارات، أثاث وأكتر. اعرض إعلانك مجاناً ووصّل لآلاف المشترين في محافظتك.</p>
+        <p class="sub">بيع واشتري في ${esc(state.settings.site_name || "سوقنا")} — سيارات، موبايلات، عقارات، أثاث وأكتر. اعرض إعلانك مجاناً أو دوّر على اللي تحتاجه في محافظتك.</p>
         <form class="hero-search" id="hero-form">
           <input id="hero-q" type="search" placeholder="اكتب اسم الحاجة اللي بتدور عليها..." aria-label="ابحث">
           <button class="btn btn--amber" type="submit">ابحث</button>
@@ -512,7 +512,6 @@ async function pageListing(id) {
             ${images.length > 1 ? `<span class="gallery__count"><span id="img-idx">1</span>/${images.length}</span>` : ""}</div>
           ${images.length > 1 ? `<div class="gallery__thumbs">${images.map((src, i) => `<button class="${i === 0 ? "is-active" : ""}" data-src="${esc(src)}" aria-label="صورة ${i + 1}"><img src="${esc(src)}" alt=""></button>`).join("")}</div>` : ""}
         </div>
-        ${l.attributes?.["صور العرض"] ? `<p class="hint">صورة توضيحية لإعلان تجريبي${Number(id) === 1 ? ` · <a href="https://commons.wikimedia.org/wiki/File:Toyota_Corolla_(E210)_sedan_IMG_4189.jpg" rel="noopener noreferrer">Alexander Migl</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noopener noreferrer">CC BY-SA 4.0</a> · اقتصاص وتغيير المقاس` : ""}</p>` : ""}
         <div class="detail-desc">
           <h3>وصف الإعلان</h3>
           <div class="body">${esc(l.description || "مفيش وصف مكتوب.")}</div>
@@ -761,7 +760,7 @@ async function pagePost(editId) {
         <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp" multiple class="sr-only">
         <div class="thumbs" id="thumbs"></div><div class="err" id="img-err">أقصى عدد ${SITE.maxImages} صور</div>
       </div>
-      <div class="field"><label>عنوان الإعلان *</label><input class="input" name="title" maxlength="80" required placeholder="مثال: آيفون 13 برو 128 جيجا بحالة ممتازة" value="${esc(existing ? existing.title : "")}"><div class="err">العنوان لازم 5 حروف على الأقل</div></div>
+      <div class="field"><label>عنوان الإعلان *</label><input class="input" name="title" maxlength="80" required placeholder="اكتب اسم المنتج وحالته" value="${esc(existing ? existing.title : "")}"><div class="err">العنوان لازم 5 حروف على الأقل</div></div>
       <div class="row-2">
         <div class="field"><label>القسم *</label><select class="select" name="category_id" id="cat-sel">${cats.map((c) => `<option value="${c.id}" ${String(c.id) === String(selCat) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
         <div class="field" id="condition-field"><label>الحالة *</label><select class="select" name="condition">
@@ -771,9 +770,9 @@ async function pagePost(editId) {
       </div>
       <div id="extra-fields"></div>
       <div id="service-fields" hidden>
-        <div class="field"><label for="service-area">منطقة تقديم الخدمة *</label><input class="input" id="service-area" name="service_area" maxlength="100" placeholder="مثال: بيلا والمناطق القريبة" value="${esc(existing?.service_area)}"></div>
+        <div class="field"><label for="service-area">منطقة تقديم الخدمة *</label><input class="input" id="service-area" name="service_area" maxlength="100" placeholder="اكتب المناطق اللي بتخدمها" value="${esc(existing?.service_area)}"></div>
         <div class="row-2"><div class="field"><label for="service-price-type">طريقة التسعير</label><select class="select" id="service-price-type" name="service_price_type">${options(PRICE_TYPE,existing?.service_price_type || "fixed")}</select></div>
-        <div class="field"><label for="service-availability">مواعيد التوفر *</label><input class="input" id="service-availability" name="service_availability" maxlength="120" placeholder="مثال: السبت للخميس، 9 صباحاً إلى 6 مساءً" value="${esc(existing?.service_availability)}"></div></div>
+        <div class="field"><label for="service-availability">مواعيد التوفر *</label><input class="input" id="service-availability" name="service_availability" maxlength="120" placeholder="اكتب أيام وساعات العمل" value="${esc(existing?.service_availability)}"></div></div>
       </div>
       <div class="row-2">
         <div class="field"><label>السعر (جنيه) *</label><input class="input" name="price" type="number" min="0" step="1" required placeholder="0" value="${existing ? existing.price : ""}"><div class="err">اكتب سعر صحيح</div></div>
@@ -781,12 +780,12 @@ async function pagePost(editId) {
       </div>
       <div class="row-2">
         <div class="field"><label>المحافظة *</label><select class="select" name="governorate">${GOVERNORATES.map((g) => `<option ${((existing && existing.governorate) || (state.profile && state.profile.governorate)) === g ? "selected" : ""}>${esc(g)}</option>`).join("")}</select></div>
-        <div class="field"><label>المدينة / المنطقة</label><input class="input" name="city" maxlength="40" placeholder="مثال: بيلا" value="${esc((existing && existing.city) || (state.profile && state.profile.city) || "")}"></div>
+        <div class="field"><label>المدينة / المنطقة</label><input class="input" name="city" maxlength="40" placeholder="اكتب اسم المدينة أو المنطقة" value="${esc((existing && existing.city) || (state.profile && state.profile.city) || "")}"></div>
       </div>
       <div class="field"><label>رقم الموبايل للتواصل *</label><input class="input" name="phone" inputmode="tel" maxlength="14" required placeholder="01xxxxxxxxx" value="${esc((existing && existing.phone) || (state.profile && state.profile.phone) || "")}"><div class="err">رقم مصري غير صحيح</div></div>
       <div class="field"><label>وصف الإعلان *</label><textarea class="textarea" name="description" maxlength="2000" required placeholder="اكتب تفاصيل الحاجة: حالتها، سبب البيع، أي ملاحظات...">${esc(existing ? existing.description : "")}</textarea><div class="err">الوصف لازم 15 حرف على الأقل</div></div>
       <button class="btn btn--primary btn--block" id="submit-post" type="submit">${editId ? "حفظ التعديلات" : "انشر الإعلان"}</button>
-      <p class="hint" style="text-align:center;margin-top:10px">الإعلان بيتراجع من الإدارة قبل ما يظهر للجميع (عادةً في أقل من ساعة)</p>
+      <p class="hint" style="text-align:center;margin-top:10px">الإعلان بيتراجع من الإدارة قبل ما يظهر للجميع</p>
     </form></div>`;
 
   let files = [];
@@ -827,7 +826,7 @@ async function pagePost(editId) {
     $("#condition-field").hidden = service;
     const priceInput = $("#post-form").elements.namedItem("price");
     priceInput.disabled = service && $("#service-price-type").value === "quote";
-    $("#post-form").elements.namedItem("title").placeholder = service ? "مثال: صيانة موبايلات في بيلا" : "مثال: آيفون 13 برو 128 جيجا بحالة ممتازة";
+    $("#post-form").elements.namedItem("title").placeholder = service ? "اكتب اسم الخدمة" : "اكتب اسم المنتج وحالته";
     $("#post-form").elements.namedItem("description").placeholder = service ? "اكتب تفاصيل الخدمة وما يشمله السعر..." : "اكتب تفاصيل الحاجة: حالتها، سبب البيع، أي ملاحظات...";
   };
   $("#listing-kind").onchange = () => {
@@ -946,7 +945,7 @@ async function pageMerchant() {
     ${req && req.status === "rejected" ? `<div class="notice notice--danger"><b>الطلب السابق اترفض</b><p>${esc(req.admin_note || "مفيش سبب مكتوب")}</p><span class="notice__meta">تقدر تقدّم طلب جديد بعد تصحيح البيانات.</span></div>` : ""}
     ${banNotice(p)}
     <form class="card-panel" id="merchant-form">
-      <div class="field"><label>اسم المتجر *</label><input class="input" name="shop_name" maxlength="60" required placeholder="مثال: معرض النور للسيارات" value="${esc((req && req.shop_name) || "")}"></div>
+      <div class="field"><label>اسم المتجر *</label><input class="input" name="shop_name" maxlength="60" required placeholder="اكتب اسم متجرك" value="${esc((req && req.shop_name) || "")}"></div>
       <div class="row-2">
         <div class="field"><label>رقم الموبايل *</label><input class="input" name="phone" inputmode="tel" maxlength="14" required placeholder="01xxxxxxxxx" value="${esc(p.phone || "")}"></div>
         <div class="field"><label>القسم الأساسي</label><select class="select" name="category_id">${state.cats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></div>
@@ -1236,6 +1235,12 @@ async function route() {
     if (seg[0] === "my") return await pageMy();
     if (seg[0] === "favourites") return await pageFavourites();
     if (seg[0] === "profile") return await pageProfile();
+    if (seg[0] === "logout") {
+      if (!state.user) { location.hash="#/"; return; }
+      $("#app").innerHTML = '<div class="container profile-page"><section class="card-panel"><h2>تسجيل الخروج</h2><p>هتخرج من حسابك على الجهاز ده.</p><button class="btn btn--danger" id="confirm-logout" type="button">أكّد تسجيل الخروج</button> <a class="btn" href="#/">إلغاء</a></section></div>';
+      $("#confirm-logout").onclick=async e=>{ const button=e.currentTarget; button.disabled=true; const {error}=await sb.auth.signOut({scope:"local"}); if(error){button.disabled=false;toast("الخروج ما تمش. جرّب تاني.","err");return;} location.hash="#/"; toast("تم تسجيل الخروج","ok"); };
+      return;
+    }
     if (seg[0] === "merchant") return await pageMerchant();
     if (seg[0] === "shop" && seg[1]) return await pageShop(seg[1]);
     if (seg[0] === "support") return await (seg[1] ? pageTicket(seg[1]) : pageSupport());
